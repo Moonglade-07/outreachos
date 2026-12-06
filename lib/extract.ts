@@ -172,36 +172,271 @@ const CANONICAL_INSTITUTIONS: CanonicalInstitutionRule[] = [
   },
 ];
 
-const BUILTIN_TECH_SKILLS = [
+export const TECH_TERMS = [
+  // Languages
   "Python",
-  "TypeScript",
+  "Java",
+  "Kotlin",
   "JavaScript",
-  "Next.js",
+  "TypeScript",
+  "C",
+  "C++",
+  "C#",
+  "Go",
+  "Golang",
+  "Rust",
+  "Swift",
+  "Dart",
+  "SQL",
+  "Scala",
+  "Ruby",
+  "PHP",
+  "R",
+  "MATLAB",
+  "Bash",
+  "Shell",
+  "HTML",
+  "HTML5",
+  "CSS",
+  "CSS3",
+  "SCSS",
+  "Sass",
+  "Solidity",
+  "GraphQL",
+  "XML",
+  "JSON",
+  "YAML",
+  "LaTeX",
+  "PowerShell",
+  // Web & Backend Frameworks
   "React",
+  "React.js",
+  "Next.js",
   "Node.js",
+  "Express.js",
+  "Express",
   "FastAPI",
   "Django",
   "Flask",
+  "Spring Boot",
+  "Spring",
+  "Vue.js",
+  "Angular",
+  "Svelte",
+  "Nuxt.js",
+  "Remix",
+  "Astro",
+  "Tailwind CSS",
+  "Bootstrap",
+  "Shadcn UI",
+  "Material UI",
+  "Chakra UI",
+  "NestJS",
+  "Koa",
+  "Hono",
+  "Gin",
+  "Fiber",
+  "Axum",
+  "Actix",
+  "Tokio",
+  "Ruby on Rails",
+  "ASP.NET",
+  "Laravel",
+  "tRPC",
+  "REST APIs",
+  "REST API",
+  "WebSockets",
+  "gRPC",
+  "WebRTC",
+  "Socket.IO",
+  "Redux",
+  "Zustand",
+  // Mobile & Cross-Platform
+  "Android",
+  "Android SDK",
+  "Jetpack Compose",
+  "Retrofit",
+  "Room",
+  "Hilt",
+  "Dagger",
+  "Coroutines",
+  "Kotlin Multiplatform",
+  "iOS",
+  "SwiftUI",
+  "UIKit",
+  "Flutter",
+  "React Native",
+  "Expo",
+  "Firebase",
+  // Databases & Data Engineering
   "SQLite",
   "PostgreSQL",
+  "Postgres",
+  "MySQL",
   "MongoDB",
   "Redis",
-  "Docker",
-  "Kubernetes",
+  "Elasticsearch",
+  "DynamoDB",
+  "Cassandra",
+  "Supabase",
+  "Prisma",
+  "Drizzle ORM",
+  "SQLAlchemy",
+  "Mongoose",
+  "Firestore",
+  "Google BigQuery",
+  "BigQuery",
+  "Snowflake",
+  "Redshift",
+  "Apache Spark",
+  "PySpark",
+  "Apache Kafka",
+  "Kafka",
+  "Apache Airflow",
+  "Airflow",
+  "dbt",
+  "DuckDB",
+  "ClickHouse",
+  "Hive",
+  "Hadoop",
+  "ETL",
+  "Looker",
+  "Metabase",
+  // Data Science, ML & AI
+  "Pandas",
+  "NumPy",
+  "SciPy",
+  "Scikit-learn",
   "PyTorch",
   "TensorFlow",
-  "Rust",
-  "Go",
-  "Java",
-  "C++",
-  "Tailwind CSS",
-  "GraphQL",
-  "REST APIs",
-  "WebSockets",
+  "Keras",
+  "XGBoost",
+  "LightGBM",
+  "Hugging Face",
+  "Transformers",
   "LangChain",
+  "LlamaIndex",
+  "Ollama",
+  "OpenAI API",
+  "Anthropic API",
   "RAG",
   "LLMs",
-];
+  "NLP",
+  "Computer Vision",
+  "OpenCV",
+  "Matplotlib",
+  "Seaborn",
+  "Plotly",
+  "Jupyter",
+  "Streamlit",
+  "Gradio",
+  "MLflow",
+  "Weights & Biases",
+  "CUDA",
+  "FAISS",
+  "ChromaDB",
+  "Pinecone",
+  "Qdrant",
+  "Whisper",
+  "ONNX",
+  // Cloud, DevOps & Tools
+  "AWS",
+  "GCP",
+  "Google Cloud",
+  "Azure",
+  "Docker",
+  "Kubernetes",
+  "Terraform",
+  "Ansible",
+  "Jenkins",
+  "GitHub Actions",
+  "CI/CD",
+  "Linux",
+  "Git",
+  "GitHub",
+  "Nginx",
+  "Vercel",
+  "Netlify",
+  "Cloudflare",
+  "Cloudflare Workers",
+  "Prometheus",
+  "Grafana",
+  "Datadog",
+  "Sentry",
+  "Postman",
+  "Swagger",
+  "Google Sheets",
+  "Excel",
+  "Power BI",
+  "Tableau",
+  "Figma",
+  "Jira",
+  "Vite",
+  "Webpack",
+  "Jest",
+  "Playwright",
+  "Cypress",
+  "Pytest",
+] as const;
+
+const TECH_TERM_MAP = new Map<string, string>(
+  TECH_TERMS.map((term) => [term.toLowerCase(), term])
+);
+
+const SINGLE_CHAR_TECH = new Set(["c", "r"]);
+
+const MULTI_CHAR_TECH_TERMS = TECH_TERMS.filter(
+  (term) => term.length > 1
+).sort((a, b) => b.length - a.length);
+
+export const SKILL_STOPWORDS = new Set([
+  "engineering",
+  "software engineering",
+  "design",
+  "system design",
+  "ui/ux design",
+  "development",
+  "software development",
+  "web development",
+  "app development",
+  "mobile development",
+  "android development",
+  "backend development",
+  "frontend development",
+  "full-stack development",
+  "systems",
+  "programming",
+  "coding",
+  "computer science",
+  "technology",
+  "technologies",
+  "tools",
+  "frameworks",
+  "libraries",
+  "languages",
+  "databases",
+  "concepts",
+  "fundamentals",
+  "skills",
+  "expertise",
+  "soft skills",
+  "proficiency",
+  "problem solving",
+  "communication",
+  "teamwork",
+  "leadership",
+  "collaboration",
+  "management",
+  "operations",
+  "innovation",
+  "solutions",
+  "agile",
+  "scrum",
+  "debugging",
+  "testing",
+  "analytics",
+  "product",
+]);
 
 type CvSection =
   | "none"
@@ -513,16 +748,86 @@ async function extractFactsWithOllama(
   }
 }
 
-function matchWordKeyword(line: string, keyword: string): boolean {
-  const escaped = escapeRegExp(keyword);
-  const regex = new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`, "i");
+function matchTechTerm(line: string, term: string): boolean {
+  const escaped = escapeRegExp(term);
+  const regex = new RegExp(
+    `(?<![A-Za-z0-9_+.#-])${escaped}(?![A-Za-z0-9_+#]|\\.[A-Za-z0-9]+)`,
+    "i"
+  );
   return regex.test(line);
 }
 
-function splitSkillTokens(rawLine: string): string[] {
+function canonicalizeSkill(token: string): string {
+  const cleaned = stripLeadingDecorations(collapseWhitespace(token))
+    .replace(/[,;:\s]+$/, "")
+    .trim();
+  const known = TECH_TERM_MAP.get(cleaned.toLowerCase());
+  return known ?? cleaned;
+}
+
+export function isValidSkillValue(rawValue: string, fromSkillList: boolean): boolean {
+  const value = canonicalizeSkill(rawValue);
+  const lower = value.toLowerCase();
+  if (!value) return false;
+  if (isSectionHeader(value) || SKILL_STOPWORDS.has(lower)) return false;
+
+  const isAllowlisted = TECH_TERM_MAP.has(lower);
+  if (isAllowlisted) {
+    if (SINGLE_CHAR_TECH.has(lower) && !fromSkillList) {
+      return false;
+    }
+    return true;
+  }
+
+  if (!fromSkillList) {
+    return false;
+  }
+
+  if (value.length < 2 || value.length > 48) return false;
+  if (value.split(" ").length > 5) return false;
+  if (/^[a-z].*[.]$/.test(value)) return false;
+  return true;
+}
+
+function splitSkillListLine(rawLine: string): string[] {
+  const labeledMatch = rawLine.match(
+    /^(?:[-•·◦▪*]+\s*)?([A-Za-z0-9 &/+()-]{2,35}):\s*(.+)$/
+  );
+  let body = rawLine;
+  if (labeledMatch) {
+    const label = labeledMatch[1].trim().toLowerCase();
+    if (/^(?:soft\s+skills|contact|email|phone|links?)$/i.test(label)) {
+      return [];
+    }
+    body = labeledMatch[2];
+  }
+
+  return body
+    .split(/[,|;•·◦▪]+/)
+    .map((part) => canonicalizeSkill(part))
+    .filter((token) => isValidSkillValue(token, true));
+}
+
+function extractSkillsFromParentheses(line: string): string[] {
+  const results: string[] = [];
+  const matches = line.matchAll(/\(([^()]{2,140})\)/g);
+  for (const match of matches) {
+    const inner = match[1];
+    if (DATE_SPAN_ONLY.test(inner.trim())) continue;
+    for (const part of inner.split(/[,|/;]+/)) {
+      const candidate = canonicalizeSkill(part);
+      if (TECH_TERM_MAP.has(candidate.toLowerCase()) && !SKILL_STOPWORDS.has(candidate.toLowerCase())) {
+        results.push(candidate);
+      }
+    }
+  }
+  return results;
+}
+
+function splitInterestTokens(rawLine: string): string[] {
   const withoutPrefix = rawLine
     .replace(
-      /^(?:[-•·◦▪*]+\s*)?(?:technical\s+skills?|skills?|languages?|frameworks?(?:\s*(?:&|and)\s*tools?)?|tools?|databases?|libraries|interests?|areas?\s+of\s+interest|tech\s+stack)\s*:\s*/i,
+      /^(?:[-•·◦▪*]+\s*)?(?:interests?|areas?\s+of\s+interest|looking\s+for|why\s+startups)\s*:\s*/i,
       ""
     )
     .trim();
@@ -761,7 +1066,8 @@ export function extractFactsHeuristic(
       }
     }
     for (const inst of vocabulary.institutions) {
-      if (matchWordKeyword(content, inst)) {
+      const instEscaped = escapeRegExp(inst);
+      if (new RegExp(`(?<![A-Za-z0-9])${instEscaped}(?![A-Za-z0-9])`, "i").test(content)) {
         collected.push({
           type: "education",
           value: inst,
@@ -801,9 +1107,9 @@ export function extractFactsHeuristic(
       }
     }
 
-    // 3. Skills extraction (section tokens + known tech & DB skill keywords)
+    // 3. Skills extraction (Skills section lists, project parentheses, and TECH_TERMS allowlist)
     if (activeSection === "skills") {
-      for (const token of splitSkillTokens(content)) {
+      for (const token of splitSkillListLine(content)) {
         collected.push({
           type: "skill",
           value: token,
@@ -811,27 +1117,21 @@ export function extractFactsHeuristic(
         });
       }
     } else {
-      for (const tech of BUILTIN_TECH_SKILLS) {
-        if (matchWordKeyword(content, tech)) {
+      for (const skill of extractSkillsFromParentheses(content)) {
+        collected.push({
+          type: "skill",
+          value: skill,
+          source_snippet: line,
+        });
+      }
+      for (const tech of MULTI_CHAR_TECH_TERMS) {
+        if (matchTechTerm(content, tech)) {
           collected.push({
             type: "skill",
             value: tech,
             source_snippet: line,
           });
         }
-      }
-    }
-
-    // 4. DB skills & interests matching (e.g. voice AI, fintech, product)
-    for (const term of vocabulary.skillsAndInterests) {
-      if (matchWordKeyword(content, term)) {
-        const factType: FactType =
-          activeSection === "interests" ? "interest" : "skill";
-        collected.push({
-          type: factType,
-          value: term,
-          source_snippet: line,
-        });
       }
     }
 
@@ -860,7 +1160,7 @@ export function extractFactsHeuristic(
 
     // 6. Interests extraction
     if (activeSection === "interests") {
-      for (const token of splitSkillTokens(content)) {
+      for (const token of splitInterestTokens(content)) {
         collected.push({
           type: "interest",
           value: token,
