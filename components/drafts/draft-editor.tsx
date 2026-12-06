@@ -220,15 +220,31 @@ export function DraftEditorClient({
       return { ok: true, flags: [] };
     }
 
+    const guardOptions = {
+      founderName,
+      userName,
+      startupName,
+    };
+
     if (!isEdited && generatedSentences.length > 0) {
       const structured: StructuredDraft = {
         subject,
         sentences: generatedSentences,
       };
-      return checkDraft(structured, Array.from(evidenceLookup.values()), currentAllowedNames);
+      return checkDraft(
+        structured,
+        Array.from(evidenceLookup.values()),
+        currentAllowedNames,
+        guardOptions
+      );
     }
 
-    return checkDraft(body, Array.from(evidenceLookup.values()), currentAllowedNames);
+    return checkDraft(
+      body,
+      Array.from(evidenceLookup.values()),
+      currentAllowedNames,
+      guardOptions
+    );
   }, [
     body,
     subject,
@@ -236,6 +252,9 @@ export function DraftEditorClient({
     generatedSentences,
     evidenceLookup,
     currentAllowedNames,
+    founderName,
+    userName,
+    startupName,
   ]);
 
   const [guardResult, setGuardResult] = React.useState<ClaimCheckResult>(() => {
@@ -246,7 +265,12 @@ export function DraftEditorClient({
           sentences: initialDraft.sentences,
         },
         allEvidence,
-        baseAllowedNames
+        baseAllowedNames,
+        {
+          founderName,
+          userName: initialUserName,
+          startupName,
+        }
       );
     }
     return { ok: true, flags: [] };

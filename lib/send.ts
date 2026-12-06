@@ -138,6 +138,12 @@ export async function sendTestDraft(
     existingDraft.subject.trim() === subject &&
     existingDraft.body.trim() === body;
 
+  const guardOptions = {
+    founderName: context.founder.name,
+    userName: context.user.name,
+    startupName: context.startup.name,
+  };
+
   const guardResult = isUneditedStructured
     ? checkDraft(
         {
@@ -145,9 +151,10 @@ export async function sendTestDraft(
           sentences: (existingDraft.evidence as DraftStoredPayload).sentences,
         },
         context.items,
-        context.allowedNames
+        context.allowedNames,
+        guardOptions
       )
-    : checkDraft(body, context.items, context.allowedNames);
+    : checkDraft(body, context.items, context.allowedNames, guardOptions);
 
   if (!guardResult.ok && !input.sendAnyway) {
     throw new SendError(

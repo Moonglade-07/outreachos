@@ -30,7 +30,8 @@ export type ClaimFlagType =
   | "unsupported entity"
   | "unsupported flattery"
   | "false relationship"
-  | "claim attributed to wrong person";
+  | "claim attributed to wrong person"
+  | "greeting does not address the founder";
 
 export interface ClaimFlag {
   sentence_index: number;

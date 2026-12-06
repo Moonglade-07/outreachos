@@ -847,6 +847,67 @@ function checkAttributedContent(
   }
 }
 
+const GREETING_LINE_RE =
+  /^(?:hi|hello|hey|dear)\s+([A-Za-z][A-Za-z\s.'-]{0,48}?)[,!.]?\s*$/i;
+
+function checkGreetingSentence(
+  firstSentence: string | undefined,
+  options: CheckDraftOptions,
+  cleanAllowedNames: string[]
+): ClaimFlag | null {
+  const trimmed = firstSentence?.trim() ?? "";
+  const founderFirst = options.founderName?.trim().split(/\s+/)[0] ?? "";
+  const userTokens = splitNameTokens(options.userName);
+
+  if (founderFirst) {
+    const strictFounderGreeting = new RegExp(
+      `^(?:Hi|Hello)\\s+${escapeRegExp(founderFirst)}[,!.]?\\s*$`,
+      "i"
+    );
+    if (!strictFounderGreeting.test(trimmed)) {
+      return {
+        sentence_index: 0,
+        type: "greeting does not address the founder",
+        detail: `First sentence must greet the founder ("Hi ${founderFirst}," or "Hello ${founderFirst},").`,
+      };
+    }
+    return null;
+  }
+
+  // Fallback check if founderName wasn't provided but sentence 0 is an explicit greeting
+  const greetingMatch = trimmed.match(GREETING_LINE_RE);
+  if (greetingMatch) {
+    const addressed = greetingMatch[1].trim();
+    const addressedUser = userTokens.some(
+      (tok) =>
+        tok.toLowerCase() === addressed.toLowerCase() ||
+        addressed.toLowerCase().includes(tok.toLowerCase())
+    );
+    if (addressedUser) {
+      return {
+        sentence_index: 0,
+        type: "greeting does not address the founder",
+        detail: `Greeting "${trimmed}" addresses the sender instead of the founder.`,
+      };
+    }
+
+    const startupTokens = splitNameTokens(options.startupName);
+    const addressedStartup = startupTokens.some(
+      (tok) => tok.toLowerCase() === addressed.toLowerCase()
+    );
+    if (addressedStartup) {
+      return {
+        sentence_index: 0,
+        type: "greeting does not address the founder",
+        detail: `Greeting "${trimmed}" addresses the startup instead of the founder.`,
+      };
+    }
+    void cleanAllowedNames;
+  }
+
+  return null;
+}
+
 /**
  * Pure deterministic claim guard runnable on server and client.
  * Accepts either a StructuredDraft or edited free-text body.
@@ -892,6 +953,15 @@ export function checkDraft(
 
   if (typeof draft === "string") {
     const sentences = splitIntoSentences(draft);
+    const greetingFlag = checkGreetingSentence(
+      sentences[0],
+      options,
+      cleanAllowedNames
+    );
+    if (greetingFlag) {
+      flags.push(greetingFlag);
+    }
+
     const fullAllowedTexts = [...allEvidenceTexts, ...cleanAllowedNames];
     const sharedFacts = userEvidenceTexts.filter((txt) =>
       targetEvidenceTexts.some(
@@ -979,6 +1049,15 @@ export function checkDraft(
 
   const structured: DraftSentence[] = draft.sentences ?? [];
   const fullAllowedTexts = [...allEvidenceTexts, ...cleanAllowedNames];
+
+  const greetingFlag = checkGreetingSentence(
+    structured[0]?.text,
+    options,
+    cleanAllowedNames
+  );
+  if (greetingFlag) {
+    flags.push(greetingFlag);
+  }
 
   if (draft.subject?.trim()) {
     // Check subject line numbers, flattery, relationship claims, and mid-subject entities
