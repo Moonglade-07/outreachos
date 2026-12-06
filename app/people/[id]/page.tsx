@@ -47,7 +47,7 @@ interface FounderProfilePageProps {
 }
 
 const SHARED_HIGHLIGHT_CLASS =
-  "border-emerald-500/40 bg-emerald-500/15 text-foreground font-medium";
+  "border-success/40 bg-success/15 text-foreground font-medium";
 
 function buildPeopleBackHref(
   searchParams: FounderProfilePageProps["searchParams"]

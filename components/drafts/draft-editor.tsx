@@ -527,9 +527,9 @@ export function DraftEditorClient({
       {/* e. Test mode banner */}
       <div
         role="note"
-        className="flex items-center gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-foreground"
+        className="flex items-center gap-2.5 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground"
       >
-        <ShieldCheck className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+        <ShieldCheck className="h-4 w-4 shrink-0 text-warning" />
         <span className="font-medium">
           Test mode: emails are only ever sent to you.
         </span>
@@ -664,7 +664,7 @@ export function DraftEditorClient({
               {fallbackReason && !isStreaming && (
                 <div
                   role="status"
-                  className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground"
+                  className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground"
                 >
                   {fallbackReason}
                 </div>
@@ -835,7 +835,7 @@ export function DraftEditorClient({
               </div>
 
               {!guardResult.ok && (
-                <label className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-foreground">
+                <label className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-xs text-foreground">
                   <input
                     type="checkbox"
                     checked={sendAnyway}
@@ -849,7 +849,7 @@ export function DraftEditorClient({
               )}
 
               {!testRecipientConfigured && (
-                <p className="text-xs text-amber-700 dark:text-amber-300">
+                <p className="text-xs text-warning">
                   TEST_RECIPIENT is not set in environment variables; sending will
                   refuse until configured.
                 </p>
@@ -867,9 +867,9 @@ export function DraftEditorClient({
               {sendResult && (
                 <div
                   role="status"
-                  className="flex flex-col gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2.5 text-xs text-foreground"
+                  className="flex flex-col gap-1 rounded-md border border-success/40 bg-success/10 px-3 py-2.5 text-xs text-foreground"
                 >
-                  <div className="flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-300">
+                  <div className="flex items-center gap-1.5 font-medium text-success">
                     <MailCheck className="h-4 w-4" />
                     Test email recorded ({sendResult.mode} mode) to{" "}
                     {sendResult.recipient}
@@ -936,9 +936,9 @@ export function DraftEditorClient({
                         tabIndex={0}
                         className={`w-full rounded-md border p-3 text-sm transition-colors ${
                           isHighlighted
-                            ? "border-amber-500 bg-amber-500/15 ring-2 ring-amber-500/50"
+                            ? "border-warning bg-warning/15 ring-2 ring-warning/50"
                             : sentenceFlags.length > 0
-                              ? "border-amber-500/60 bg-amber-500/5"
+                              ? "border-warning/60 bg-warning/10"
                               : "border-border bg-card"
                         }`}
                       >
@@ -967,7 +967,7 @@ export function DraftEditorClient({
                             <Badge
                               key={fIdx}
                               variant="outline"
-                              className="border-amber-500/60 bg-amber-500/15 text-[11px] text-amber-800 dark:text-amber-300"
+                              className="border-warning/60 bg-warning/15 text-[11px] text-warning"
                             >
                               {flag.type}
                             </Badge>
@@ -987,16 +987,16 @@ export function DraftEditorClient({
           <Card
             className={
               guardResult.ok
-                ? "border-emerald-500/40 bg-emerald-500/5"
-                : "border-amber-500/50 bg-amber-500/10"
+                ? "border-success/40 bg-success/5"
+                : "border-warning/50 bg-warning/10"
             }
           >
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
                 {guardResult.ok ? (
-                  <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+                  <CheckCircle2 className="h-5 w-5 text-success" />
                 ) : (
-                  <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+                  <AlertTriangle className="h-5 w-5 text-warning" />
                 )}
                 Verified against your facts
               </CardTitle>
@@ -1011,7 +1011,7 @@ export function DraftEditorClient({
 
             <CardContent className="space-y-3">
               {guardResult.ok ? (
-                <div className="rounded-md border border-emerald-500/30 bg-background px-3 py-2.5 text-sm font-medium text-emerald-700 dark:text-emerald-300">
+                <div className="rounded-md border border-success/30 bg-background px-3 py-2.5 text-sm font-medium text-success">
                   All claims are supported by your facts
                 </div>
               ) : (
@@ -1021,7 +1021,7 @@ export function DraftEditorClient({
                       key={`${flag.sentence_index}-${flag.type}-${idx}`}
                       type="button"
                       onClick={() => handleSelectFlag(flag.sentence_index)}
-                      className="flex w-full flex-col items-start gap-1 rounded-md border border-amber-500/40 bg-background p-3 text-left text-xs transition-colors hover:bg-accent"
+                      className="flex w-full flex-col items-start gap-1 rounded-md border border-warning/40 bg-background p-3 text-left text-xs transition-colors hover:bg-accent"
                     >
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant="outline" className="text-[11px]">
@@ -1029,7 +1029,7 @@ export function DraftEditorClient({
                             ? `Sentence ${flag.sentence_index + 1}`
                             : "Subject"}
                         </Badge>
-                        <span className="font-semibold text-amber-700 dark:text-amber-300">
+                        <span className="font-semibold text-warning">
                           {flag.type}
                         </span>
                       </div>

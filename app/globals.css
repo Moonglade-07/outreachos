@@ -4,47 +4,79 @@
 
 @layer base {
   :root {
+    color-scheme: light;
+
+    /* Surface & ink palette */
     --background: 0 0% 100%;
     --foreground: 240 10% 4%;
     --card: 0 0% 100%;
     --card-foreground: 240 10% 4%;
     --popover: 0 0% 100%;
     --popover-foreground: 240 10% 4%;
+
+    /* Brand & neutral roles */
     --primary: 240 6% 10%;
     --primary-foreground: 0 0% 98%;
     --secondary: 240 5% 96%;
     --secondary-foreground: 240 6% 10%;
     --muted: 240 5% 96%;
     --muted-foreground: 240 4% 46%;
-    --accent: 240 5% 96%;
+    --accent: 240 5% 95%;
     --accent-foreground: 240 6% 10%;
-    --destructive: 0 84% 60%;
+
+    /* Semantic status tokens */
+    --success: 152 68% 30%;
+    --success-foreground: 0 0% 98%;
+    --warning: 36 88% 36%;
+    --warning-foreground: 0 0% 98%;
+    --destructive: 0 74% 46%;
     --destructive-foreground: 0 0% 98%;
+
+    /* Borders & focus rings */
     --border: 240 6% 90%;
-    --input: 240 6% 90%;
+    --input: 240 6% 88%;
     --ring: 240 6% 10%;
+
+    /* Radius & spacing scale */
     --radius: 0.5rem;
+    --space-page-x: 1.5rem;
+    --space-page-y: 2.5rem;
+    --space-section: 2rem;
+    --space-card: 1.5rem;
   }
 
   .dark {
-    --background: 240 10% 4%;
+    color-scheme: dark;
+
+    /* Surface & ink palette */
+    --background: 240 10% 5%;
     --foreground: 0 0% 98%;
-    --card: 240 10% 6%;
+    --card: 240 9% 8%;
     --card-foreground: 0 0% 98%;
-    --popover: 240 10% 8%;
+    --popover: 240 9% 11%;
     --popover-foreground: 0 0% 98%;
+
+    /* Brand & neutral roles */
     --primary: 0 0% 98%;
     --primary-foreground: 240 6% 10%;
-    --secondary: 240 4% 16%;
+    --secondary: 240 5% 15%;
     --secondary-foreground: 0 0% 98%;
-    --muted: 240 4% 16%;
-    --muted-foreground: 240 5% 65%;
-    --accent: 240 4% 16%;
+    --muted: 240 5% 15%;
+    --muted-foreground: 240 5% 68%;
+    --accent: 240 5% 17%;
     --accent-foreground: 0 0% 98%;
-    --destructive: 0 63% 31%;
+
+    /* Semantic status tokens (high-contrast against dark surfaces) */
+    --success: 152 62% 52%;
+    --success-foreground: 240 10% 6%;
+    --warning: 38 92% 60%;
+    --warning-foreground: 240 10% 6%;
+    --destructive: 0 72% 58%;
     --destructive-foreground: 0 0% 98%;
-    --border: 240 4% 18%;
-    --input: 240 4% 18%;
+
+    /* Borders & focus rings */
+    --border: 240 5% 20%;
+    --input: 240 5% 22%;
     --ring: 240 5% 84%;
   }
 
@@ -54,5 +86,16 @@
 
   body {
     @apply bg-background text-foreground antialiased;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

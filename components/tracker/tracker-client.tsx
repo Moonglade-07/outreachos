@@ -166,7 +166,7 @@ function SortableTrackerCard({
           {overdue && (
             <Badge
               variant="outline"
-              className="border-amber-500/60 bg-amber-500/15 text-[10px] text-amber-800 dark:text-amber-300"
+              className="border-warning/60 bg-warning/15 text-[10px] text-warning"
             >
               Overdue
             </Badge>
@@ -843,7 +843,7 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
                           {overdue && (
                             <Badge
                               variant="outline"
-                              className="border-amber-500/60 bg-amber-500/15 text-[10px] text-amber-800 dark:text-amber-300"
+                              className="border-warning/60 bg-warning/15 text-[10px] text-warning"
                             >
                               Overdue
                             </Badge>
@@ -895,7 +895,7 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
                   {isFollowupOverdue(selectedItem) && (
                     <Badge
                       variant="outline"
-                      className="border-amber-500/60 bg-amber-500/15 text-xs text-amber-800 dark:text-amber-300"
+                      className="border-warning/60 bg-warning/15 text-xs text-warning"
                     >
                       Overdue
                     </Badge>

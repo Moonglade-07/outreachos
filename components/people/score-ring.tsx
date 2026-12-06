@@ -14,11 +14,11 @@ export function ScoreRing({ score, size = 52 }: ScoreRingProps) {
 
   const ringColor =
     clamped >= 35
-      ? "text-emerald-600"
+      ? "text-success"
       : clamped >= 20
         ? "text-primary"
         : clamped >= 8
-          ? "text-amber-600"
+          ? "text-warning"
           : "text-muted-foreground";
 
   return (

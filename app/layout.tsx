@@ -16,13 +16,18 @@ export const metadata: Metadata = {
     "Evidence-linked cold outreach workbench for students seeking internships at Indian startups.",
 };
 
+const THEME_INIT_SCRIPT = `(function(){try{var s=localStorage.getItem('outreachos-theme');var d=s==='dark'||(!s&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(d){document.documentElement.classList.add('dark');document.documentElement.style.colorScheme='dark';}else{document.documentElement.classList.remove('dark');document.documentElement.style.colorScheme='light';}}catch(e){}})();`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={inter.variable}>
+    <html lang="en" className={inter.variable} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body className="min-h-screen bg-background font-sans text-foreground">
         <Suspense fallback={<SiteHeaderFallback />}>
           <SiteHeader />
