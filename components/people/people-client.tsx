@@ -1,0 +1,442 @@
+"use client";
+
+import * as React from "react";
+import useSWR from "swr";
+import {
+  AlertCircle,
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  Sparkles,
+} from "lucide-react";
+import Link from "next/link";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ScoreRing } from "@/components/people/score-ring";
+import { WhyMatchPopover } from "@/components/people/why-match-popover";
+import type { PeoplePageResponse } from "@/lib/people";
+
+interface PeopleClientProps {
+  initialData: PeoplePageResponse;
+}
+
+const DEFAULT_PAGE_SIZE = 12;
+
+async function fetchPeople(url: string): Promise<PeoplePageResponse> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Request failed (${response.status})`);
+  }
+  return (await response.json()) as PeoplePageResponse;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function formatEmailBadge(emailStatus: string): {
+  label: string;
+  variant: "default" | "secondary" | "outline";
+} {
+  if (emailStatus === "verified") {
+    return { label: "Verified", variant: "default" };
+  }
+  if (emailStatus === "pattern_guess") {
+    return { label: "Pattern guess (unverified)", variant: "secondary" };
+  }
+  if (emailStatus === "catch_all") {
+    return { label: "Catch-all domain (unverified)", variant: "outline" };
+  }
+  if (emailStatus === "invalid_domain" || emailStatus === "rejected") {
+    return { label: "Unreachable", variant: "outline" };
+  }
+  return { label: "Unverified", variant: "outline" };
+}
+
+export function PeopleClient({ initialData }: PeopleClientProps) {
+  const [searchInput, setSearchInput] = React.useState("");
+  const [debouncedQ, setDebouncedQ] = React.useState("");
+  const [sector, setSector] = React.useState("all");
+  const [city, setCity] = React.useState("all");
+  const [stage, setStage] = React.useState("all");
+  const [page, setPage] = React.useState(1);
+
+  React.useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQ(searchInput.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  const queryUrl = React.useMemo(() => {
+    const params = new URLSearchParams();
+    if (debouncedQ) params.set("q", debouncedQ);
+    if (sector !== "all") params.set("sector", sector);
+    if (city !== "all") params.set("city", city);
+    if (stage !== "all") params.set("stage", stage);
+    params.set("page", String(page));
+    params.set("pageSize", String(DEFAULT_PAGE_SIZE));
+    return `/api/people?${params.toString()}`;
+  }, [debouncedQ, sector, city, stage, page]);
+
+  const isDefaultQuery =
+    !debouncedQ && sector === "all" && city === "all" && stage === "all" && page === 1;
+
+  const { data, error, isLoading, mutate } = useSWR<PeoplePageResponse>(
+    queryUrl,
+    fetchPeople,
+    {
+      fallbackData: isDefaultQuery ? initialData : undefined,
+      dedupingInterval: 2000,
+      revalidateOnFocus: false,
+    }
+  );
+
+  const filterOptions = data?.filters ?? initialData.filters;
+  const hasFilters =
+    Boolean(debouncedQ) ||
+    sector !== "all" ||
+    city !== "all" ||
+    stage !== "all";
+
+  function clearAllFilters() {
+    setSearchInput("");
+    setDebouncedQ("");
+    setSector("all");
+    setCity("all");
+    setStage("all");
+    setPage(1);
+  }
+
+  const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <Link
+            href="/"
+            className="mb-2 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to dashboard
+          </Link>
+          <h1 className="text-3xl font-semibold tracking-tight">
+            Ranked founders
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Founders ranked by warm-path overlap (college, past companies,
+            skills, interests, city, sector) and a minor similarity boost.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {data && data.hasProfileFacts && (
+            <Badge variant="secondary" className="tabular-nums">
+              {data.total} {data.total === 1 ? "match" : "matches"}
+            </Badge>
+          )}
+          <Button variant="outline" size="sm" asChild>
+            <Link href="/onboarding">Edit background</Link>
+          </Button>
+        </div>
+      </div>
+
+      {data && !data.hasProfileFacts && (
+        <Card className="border-primary/30 bg-accent/40">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-lg">
+              <Sparkles className="h-4 w-4 text-primary" />
+              Add your background facts to unlock founder ranking
+            </CardTitle>
+            <CardDescription>
+              We rank startup founders against your extracted college, past
+              companies, skills, and interests. Upload a CV, fill the form, or
+              load the demo profile first.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button asChild>
+              <Link href="/onboarding">Go to onboarding</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardContent className="pt-6">
+          <div className="grid gap-3 md:grid-cols-4">
+            <div className="relative md:col-span-1">
+              <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-muted-foreground" />
+              <Input
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search founder, startup, role..."
+                className="pl-9"
+                aria-label="Search founders"
+              />
+            </div>
+
+            <select
+              value={sector}
+              onChange={(e) => {
+                setSector(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Filter by sector"
+              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <option value="all">All sectors</option>
+              {filterOptions.sectors.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={city}
+              onChange={(e) => {
+                setCity(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Filter by city"
+              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <option value="all">All cities</option>
+              {filterOptions.cities.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={stage}
+              onChange={(e) => {
+                setStage(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Filter by stage"
+              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <option value="all">All stages</option>
+              {filterOptions.stages.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {hasFilters && (
+            <div className="mt-3 flex justify-end">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={clearAllFilters}
+              >
+                Clear filters
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>Failed to load ranked founders.</span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void mutate()}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {isLoading && !data && (
+        <div className="grid gap-4 md:grid-cols-2">
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <Card key={idx}>
+              <CardHeader className="space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <Skeleton className="h-10 w-10 rounded-full" />
+                    <div className="space-y-1.5">
+                      <Skeleton className="h-4 w-36" />
+                      <Skeleton className="h-3 w-48" />
+                    </div>
+                  </div>
+                  <Skeleton className="h-12 w-12 rounded-full" />
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-3/4" />
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {data && data.hasProfileFacts && data.items.length === 0 && (
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center gap-3 py-12 text-center">
+            <p className="text-sm font-medium">
+              No founders match your current search or filters.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={clearAllFilters}
+            >
+              Reset filters
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {data && data.items.length > 0 && (
+        <div className="grid gap-4 md:grid-cols-2">
+          {data.items.map((person) => {
+            const topReasons = person.reasons.slice(0, 2);
+            const emailBadge = formatEmailBadge(person.emailStatus);
+
+            return (
+              <Card key={person.founderId} className="flex flex-col">
+                <CardHeader className="pb-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <div
+                        aria-hidden="true"
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-semibold text-primary"
+                      >
+                        {getInitials(person.name)}
+                      </div>
+                      <div className="space-y-1">
+                        <CardTitle className="text-base">
+                          {person.name}
+                        </CardTitle>
+                        <CardDescription>
+                          {person.role ? `${person.role} · ` : ""}
+                          <span className="font-medium text-foreground">
+                            {person.startupName}
+                          </span>
+                        </CardDescription>
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {person.sector && (
+                            <Badge variant="outline" className="text-[11px]">
+                              {person.sector}
+                            </Badge>
+                          )}
+                          {person.city && (
+                            <Badge variant="outline" className="text-[11px]">
+                              {person.city}
+                            </Badge>
+                          )}
+                          {person.stage && (
+                            <Badge variant="outline" className="text-[11px]">
+                              {person.stage}
+                            </Badge>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <ScoreRing score={person.score} />
+                  </div>
+                </CardHeader>
+
+                <CardContent className="mt-auto space-y-3 pt-0">
+                  <div className="space-y-1 text-xs">
+                    {topReasons.length > 0 ? (
+                      topReasons.map((reason, idx) => (
+                        <p
+                          key={`${reason.kind}-${idx}`}
+                          className="text-foreground"
+                        >
+                          • {reason.text}
+                        </p>
+                      ))
+                    ) : (
+                      <p className="text-muted-foreground">
+                        • Ranked by general profile similarity
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+                    <Badge variant={emailBadge.variant} className="text-[11px]">
+                      {emailBadge.label}
+                    </Badge>
+                    <WhyMatchPopover
+                      founderName={person.name}
+                      score={person.score}
+                      reasons={person.reasons}
+                      breakdown={person.breakdown}
+                    />
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      {data && data.total > data.pageSize && (
+        <div className="flex items-center justify-between border-t pt-4">
+          <p className="text-xs text-muted-foreground tabular-nums">
+            Page {data.page} of {totalPages} ({data.total} total)
+          </p>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              <ChevronLeft className="h-4 w-4" />
+              Previous
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={page >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            >
+              Next
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

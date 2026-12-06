@@ -140,6 +140,9 @@ export default function HomePage() {
           <Button size="sm" asChild>
             <Link href="/onboarding">Start Onboarding</Link>
           </Button>
+          <Button variant="secondary" size="sm" asChild>
+            <Link href="/people">Ranked Founders</Link>
+          </Button>
           <Button variant="outline" size="sm" asChild>
             <a href="#workflow">View 5-Step Flow</a>
           </Button>
