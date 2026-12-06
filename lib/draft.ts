@@ -73,209 +73,159 @@ export async function isLocalModelAvailable(
   }
 }
 
-function formatUserSharedPhrase(item: EvidenceItem, tone: DraftTone): string {
-  const text = item.text.trim();
-  switch (item.kind) {
-    case "education":
-      return tone === "formal"
-        ? `currently studying at ${text}`
-        : `studying at ${text}`;
-    case "company":
-      return `worked at ${text}`;
-    case "skill":
-      return `experience with ${text}`;
-    case "interest":
-      return tone === "short" ? `explore ${text}` : `been exploring ${text}`;
-    case "project":
-      return `built ${text}`;
-    default:
-      return `experience in ${text}`;
-  }
-}
-
-function buildUserSharedSentences(
-  pairs: SharedEvidencePair[],
+function buildSharedPairSentence(
+  pair: SharedEvidencePair,
   tone: DraftTone
-): DraftSentence[] {
-  const uniqueUserItems = Array.from(
-    new Map(pairs.map((p) => [p.userItem.id, p.userItem])).values()
-  );
-  if (uniqueUserItems.length === 0) return [];
+): DraftSentence | null {
+  const userText = pair.userItem.text.trim();
+  const ids = [pair.userItem.id, pair.founderItem.id];
 
-  if (tone === "short") {
-    const lead = uniqueUserItems[0];
-    const rest = uniqueUserItems.slice(1, 2);
-    if (rest.length === 0) {
-      return [
-        {
-          text:
-            lead.kind === "company" || lead.kind === "project"
-              ? `I ${formatUserSharedPhrase(lead, tone)}.`
-              : lead.kind === "education"
-                ? `I am ${formatUserSharedPhrase(lead, tone)}.`
-                : lead.kind === "interest"
-                  ? `I ${formatUserSharedPhrase(lead, tone)}.`
-                  : `I have ${formatUserSharedPhrase(lead, tone)}.`,
-          kind: "claim",
-          evidence_ids: [lead.id],
-        },
-      ];
-    }
-
-    const first = lead;
-    const second = rest[0];
-    if (first.kind === "education" && second.kind === "skill") {
-      return [
-        {
-          text: `I am studying at ${first.text.trim()} and work with ${second.text.trim()}.`,
-          kind: "claim",
-          evidence_ids: [first.id, second.id],
-        },
-      ];
-    }
-    if (first.kind === "company" && second.kind === "interest") {
-      return [
-        {
-          text: `I worked at ${first.text.trim()} and have been exploring ${second.text.trim()}.`,
-          kind: "claim",
-          evidence_ids: [first.id, second.id],
-        },
-      ];
-    }
+  switch (pair.kind) {
+    case "college":
+      return {
+        text:
+          tone === "short"
+            ? `We both studied at ${userText}.`
+            : `I noticed we both studied at ${userText}.`,
+        kind: "claim",
+        evidence_ids: ids,
+      };
+    case "company":
+      return {
+        text:
+          tone === "short"
+            ? `We both worked at ${userText}.`
+            : `I saw that we both worked at ${userText}.`,
+        kind: "claim",
+        evidence_ids: ids,
+      };
+    case "skill":
+      return {
+        text: `We both work with ${userText}.`,
+        kind: "claim",
+        evidence_ids: ids,
+      };
+    case "interest":
+      return {
+        text: `We share an interest in ${userText}.`,
+        kind: "claim",
+        evidence_ids: ids,
+      };
+    default:
+      // Sector and city are handled cleanly in separate startup and user sentences
+      return null;
   }
-
-  const sentences: DraftSentence[] = [];
-  const bgItem = uniqueUserItems.find(
-    (item) => item.kind === "education" || item.kind === "company"
-  );
-  const focusItems = uniqueUserItems.filter((item) => item.id !== bgItem?.id);
-
-  if (bgItem) {
-    sentences.push({
-      text:
-        bgItem.kind === "education"
-          ? `I am ${formatUserSharedPhrase(bgItem, tone)}.`
-          : `I ${formatUserSharedPhrase(bgItem, tone)}.`,
-      kind: "claim",
-      evidence_ids: [bgItem.id],
-    });
-  }
-
-  if (focusItems.length === 1) {
-    const item = focusItems[0];
-    sentences.push({
-      text:
-        item.kind === "interest"
-          ? `I have been exploring ${item.text.trim()}.`
-          : item.kind === "project"
-            ? `I built ${item.text.trim()}.`
-            : `I have experience with ${item.text.trim()}.`,
-      kind: "claim",
-      evidence_ids: [item.id],
-    });
-  } else if (focusItems.length >= 2) {
-    const picked = focusItems.slice(0, 2);
-    const clauses = picked.map((item) => {
-      if (item.kind === "interest") return `been exploring ${item.text.trim()}`;
-      if (item.kind === "project") return `built ${item.text.trim()}`;
-      return `worked with ${item.text.trim()}`;
-    });
-    sentences.push({
-      text: `I have ${clauses[0]} and ${clauses[1]}.`,
-      kind: "claim",
-      evidence_ids: picked.map((item) => item.id),
-    });
-  }
-
-  return sentences;
 }
 
-function buildTargetSharedSentences(
-  pairs: SharedEvidencePair[],
+function buildRemainingUserSentence(
+  context: EvidenceBundle,
+  usedUserIds: Set<string>,
+  tone: DraftTone
+): DraftSentence | null {
+  const remaining = context.items.filter(
+    (item) => item.side === "user" && !usedUserIds.has(item.id)
+  );
+  const eduItem = remaining.find((item) => item.kind === "education");
+  const companyItem = remaining.find((item) => item.kind === "company");
+  const interestItem = remaining.find((item) => item.kind === "interest");
+  const skillItem = remaining.find((item) => item.kind === "skill");
+
+  const picked: EvidenceItem[] = [];
+  const clauses: string[] = [];
+
+  if (eduItem) {
+    picked.push(eduItem);
+    clauses.push(`am studying at ${eduItem.text.trim()}`);
+  } else if (companyItem) {
+    picked.push(companyItem);
+    clauses.push(`worked at ${companyItem.text.trim()}`);
+  }
+
+  if (interestItem) {
+    picked.push(interestItem);
+    clauses.push(`explore ${interestItem.text.trim()}`);
+  } else if (skillItem && picked.length < 2) {
+    picked.push(skillItem);
+    clauses.push(`work with ${skillItem.text.trim()}`);
+  }
+
+  if (picked.length === 0) {
+    return {
+      text: "I am looking for a summer software engineering internship.",
+      kind: "neutral",
+      evidence_ids: [],
+    };
+  }
+
+  if (tone === "formal") {
+    return {
+      text: `I ${clauses.join(" and ")}, and I am looking for a summer engineering internship.`,
+      kind: "claim",
+      evidence_ids: picked.map((i) => i.id),
+    };
+  }
+
+  return {
+    text: `I ${clauses.join(" and ")}, and I am seeking a software engineering internship.`,
+    kind: "claim",
+    evidence_ids: picked.map((i) => i.id),
+  };
+}
+
+function buildStartupContextSentence(
+  context: EvidenceBundle,
   startupName: string,
   tone: DraftTone
-): DraftSentence[] {
-  const uniqueTargetItems = Array.from(
-    new Map(pairs.map((p) => [p.founderItem.id, p.founderItem])).values()
+): DraftSentence | null {
+  const sectorItem = context.items.find(
+    (item) => item.side === "startup" && item.kind === "sector"
   );
-  if (uniqueTargetItems.length === 0) return [];
-
-  const founderEdu = uniqueTargetItems.find(
-    (item) => item.side === "founder" && item.kind === "education"
+  const whyGoodItem = context.items.find(
+    (item) => item.side === "startup" && item.kind === "why_good"
   );
-  const founderCompany = uniqueTargetItems.find(
-    (item) => item.side === "founder" && item.kind === "past_company"
-  );
-  const founderFocus = uniqueTargetItems.filter(
-    (item) =>
-      item.side === "founder" &&
-      (item.kind === "skill" || item.kind === "interest")
-  );
-  const startupItems = uniqueTargetItems.filter(
-    (item) => item.side === "startup"
+  const cityItem = context.items.find(
+    (item) => item.side === "startup" && item.kind === "city"
   );
 
-  const sentences: DraftSentence[] = [];
-  const primaryFounder = founderEdu ?? founderCompany;
-  if (primaryFounder) {
-    sentences.push({
-      text:
-        primaryFounder.kind === "education"
-          ? `Your background at ${startupName} also includes ${primaryFounder.text.trim()}.`
-          : `You previously worked at ${primaryFounder.text.trim()} before ${startupName}.`,
+  if (sectorItem && whyGoodItem) {
+    const snippet = pickConcreteWhyGoodClause(whyGoodItem.text);
+    const verbPhrase = /^builds\b/i.test(snippet)
+      ? `${startupName} works in ${sectorItem.text.trim()} and ${snippet}.`
+      : tone === "short"
+        ? `${startupName} focuses on ${sectorItem.text.trim()}, specifically ${snippet}.`
+        : `${startupName} builds in ${sectorItem.text.trim()}, notably ${snippet}.`;
+    return {
+      text: verbPhrase,
       kind: "claim",
-      evidence_ids: [primaryFounder.id],
-    });
+      evidence_ids: [sectorItem.id, whyGoodItem.id],
+    };
   }
 
-  const sectorItem = startupItems.find((item) => item.kind === "sector");
-  const cityItem = startupItems.find((item) => item.kind === "city");
-  const topSkillOrInterest = founderFocus[0];
-
-  if (tone === "short") {
-    if (sectorItem) {
-      sentences.push({
-        text: `${startupName} focuses on ${sectorItem.text.trim()}.`,
-        kind: "claim",
-        evidence_ids: [sectorItem.id],
-      });
-    } else if (topSkillOrInterest && sentences.length === 0) {
-      sentences.push({
-        text: `Your work at ${startupName} highlights ${topSkillOrInterest.text.trim()}.`,
-        kind: "claim",
-        evidence_ids: [topSkillOrInterest.id],
-      });
-    }
-    return sentences;
+  if (sectorItem && cityItem) {
+    return {
+      text: `${startupName} focuses on ${sectorItem.text.trim()} in ${cityItem.text.trim()}.`,
+      kind: "claim",
+      evidence_ids: [sectorItem.id, cityItem.id],
+    };
   }
 
-  if (sectorItem && topSkillOrInterest) {
-    sentences.push({
-      text: `${startupName} builds in ${sectorItem.text.trim()}, and your profile highlights ${topSkillOrInterest.text.trim()}.`,
-      kind: "claim",
-      evidence_ids: [sectorItem.id, topSkillOrInterest.id],
-    });
-  } else if (sectorItem) {
-    sentences.push({
+  if (sectorItem) {
+    return {
       text: `${startupName} focuses on ${sectorItem.text.trim()}.`,
       kind: "claim",
       evidence_ids: [sectorItem.id],
-    });
-  } else if (topSkillOrInterest) {
-    sentences.push({
-      text: `Your work at ${startupName} focuses on ${topSkillOrInterest.text.trim()}.`,
-      kind: "claim",
-      evidence_ids: [topSkillOrInterest.id],
-    });
-  } else if (cityItem && sentences.length < 2) {
-    sentences.push({
-      text: `${startupName} operates in ${cityItem.text.trim()}.`,
-      kind: "claim",
-      evidence_ids: [cityItem.id],
-    });
+    };
   }
 
-  return sentences;
+  if (whyGoodItem) {
+    return {
+      text: `${startupName} builds ${pickConcreteWhyGoodClause(whyGoodItem.text)}.`,
+      kind: "claim",
+      evidence_ids: [whyGoodItem.id],
+    };
+  }
+
+  return null;
 }
 
 function pickConcreteWhyGoodClause(rawWhyGood: string): string {
@@ -286,13 +236,18 @@ function pickConcreteWhyGoodClause(rawWhyGood: string): string {
 
   const usable = parts.filter(
     (part) =>
-      !/headcount|sources conflict|team size sources/i.test(part)
+      !/headcount|sources conflict|team size sources|^~?\d+\s+people\b|^lean team\b/i.test(
+        part
+      )
   );
   const candidates = usable.length > 0 ? usable : parts;
 
   const productClause = candidates.find(
     (part) =>
-      !/^(?:YC\s|Series\s|\$[\d.]+[MB]|founded\s+\d{4}|founders\s)/i.test(part) &&
+      part.length >= 16 &&
+      !/^(?:YC\s|Series\s|\$[\d.]+[MB]|founded\s+\d{4}|founders\s|offices\s)/i.test(
+        part
+      ) &&
       !/\bled by\b/i.test(part)
   );
 
@@ -391,7 +346,7 @@ function buildNoOverlapSentences(
 
   if (userIds.length > 0) {
     sentences.push({
-      text: `I ${clauses.join(" and ")}, and I am looking for an internship.`,
+      text: `I ${clauses.join(" and ")}, and I am looking for a software engineering internship.`,
       kind: "claim",
       evidence_ids: userIds,
     });
@@ -438,17 +393,38 @@ export function buildTemplateDraft(
   ];
 
   if (context.shared.length > 0) {
-    const pairLimit = tone === "short" ? 2 : 3;
-    const selectedPairs = context.shared.slice(0, pairLimit);
-
-    sentences.push(...buildUserSharedSentences(selectedPairs, tone));
-    sentences.push(
-      ...buildTargetSharedSentences(selectedPairs, startupName, tone)
+    const sharedPersonPairs = context.shared.filter(
+      (pair) => pair.kind !== "sector" && pair.kind !== "city"
     );
+    const pairLimit = tone === "short" ? 2 : 3;
+    const pickedPairs = sharedPersonPairs.slice(0, pairLimit);
+    const usedUserIds = new Set<string>();
+
+    for (const pair of pickedPairs) {
+      const sentence = buildSharedPairSentence(pair, tone);
+      if (sentence) {
+        sentences.push(sentence);
+        usedUserIds.add(pair.userItem.id);
+      }
+    }
+
+    const userSentence = buildRemainingUserSentence(context, usedUserIds, tone);
+    if (userSentence) {
+      sentences.push(userSentence);
+    }
+
+    const startupSentence = buildStartupContextSentence(
+      context,
+      startupName,
+      tone
+    );
+    if (startupSentence) {
+      sentences.push(startupSentence);
+    }
 
     if (tone === "formal") {
       sentences.push({
-        text: `Would appreciate learning how early engineering teams at ${startupName} approach internship work.`,
+        text: `Would appreciate learning how early engineering teams at ${startupName} mentor summer interns.`,
         kind: "neutral",
         evidence_ids: [],
       });
@@ -462,7 +438,34 @@ export function buildTemplateDraft(
       ? `Would you be open to a 15-minute chat for brief advice on internships at ${startupName}?`
       : tone === "casual"
         ? `Would you have time for a quick 15-minute chat or sharing brief advice on internships at ${startupName}?`
-        : `Could we do a 15-minute chat soon?`;
+        : `Could you spare 15 minutes for a quick chat or advice on internships at ${startupName}?`;
+
+  const signOffSentence: DraftSentence = {
+    text:
+      tone === "formal"
+        ? `Thank you for your time.\nSincerely,\n${cleanUserName}`
+        : `Thanks,\n${cleanUserName}`,
+    kind: "neutral",
+    evidence_ids: [],
+  };
+
+  // Ensure minimum 60 words even on minimal-fact founders while staying strictly grounded & under 110 words
+  const previewWords = formatDraftBody([
+    ...sentences,
+    { text: askText, kind: "neutral", evidence_ids: [] },
+    signOffSentence,
+  ])
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
+
+  if (previewWords < 60) {
+    sentences.push({
+      text: `Learning how the engineering team at ${startupName} works would be very helpful for planning my next step.`,
+      kind: "neutral",
+      evidence_ids: [],
+    });
+  }
 
   sentences.push({
     text: askText,
@@ -470,14 +473,7 @@ export function buildTemplateDraft(
     evidence_ids: [],
   });
 
-  sentences.push({
-    text:
-      tone === "formal"
-        ? `Thank you for your time.\nSincerely,\n${cleanUserName}`
-        : `Thanks,\n${cleanUserName}`,
-    kind: "neutral",
-    evidence_ids: [],
-  });
+  sentences.push(signOffSentence);
 
   return {
     subject,

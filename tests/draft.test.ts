@@ -343,8 +343,14 @@ describe("template drafts against every founder", () => {
           `Template failed hardened guard for ${founder.name} (${tone}): ${JSON.stringify(check.flags)}`
         );
 
+        const fullBody = formatDraftBody(draft.sentences);
+        const wordCount = fullBody.trim().split(/\s+/).filter(Boolean).length;
+        assert.ok(
+          wordCount >= 60 && wordCount <= 110,
+          `Expected 60-110 words for ${founder.name} (${tone}), got ${wordCount}:\n${fullBody}`
+        );
+
         if (context.noDirectOverlap) {
-          const fullBody = formatDraftBody(draft.sentences);
           assert.ok(
             !/\baligns?\b/i.test(fullBody),
             `No-overlap template for ${founder.name} (${tone}) must not claim alignment: ${fullBody}`

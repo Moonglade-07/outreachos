@@ -701,6 +701,8 @@ function splitNameTokens(rawName?: string): string[] {
   return Array.from(out);
 }
 
+const SHARED_WE_BOTH_RE = /\bwe\s+both\b/i;
+
 /**
  * First-person attribution detector (Rule 1a):
  * Matches standalone "I" / "I'm" / "I've" / "I'd" / "I'll" (case-sensitive)
@@ -971,6 +973,26 @@ export function checkDraft(
 
     sentences.forEach((sentenceText, index) => {
       if (isFirstPersonSentence(sentenceText)) {
+        if (SHARED_WE_BOTH_RE.test(sentenceText)) {
+          // Shared "I noticed we both..." observation: every claim entity/number must exist on BOTH user and target sides
+          checkAttributedContent(
+            sentenceText,
+            index,
+            [...userEvidenceTexts, ...userAllowedNames],
+            [...targetEvidenceTexts, ...targetNamesForMisattribution],
+            userEvidenceTexts,
+            flags,
+            "founder/startup evidence (both profiles must contain shared fact)"
+          );
+          checkSentenceContent(
+            sentenceText,
+            index,
+            [...targetEvidenceTexts, ...cleanAllowedNames],
+            targetEvidenceTexts,
+            flags
+          );
+          return;
+        }
         // Rule 1d + 1a: free-text first-person sentences allow ONLY ALL user-side evidence + user's own name
         checkAttributedContent(
           sentenceText,
@@ -1117,6 +1139,31 @@ export function checkDraft(
       const secondPerson = isSecondPersonSentence(segment);
 
       if (firstPerson) {
+        if (
+          SHARED_WE_BOTH_RE.test(segment) &&
+          citedUserItems.length > 0 &&
+          citedTargetItems.length > 0
+        ) {
+          // Shared pair framed as "I noticed/saw we both...": entities must exist in user AND target cited evidence
+          checkAttributedContent(
+            segment,
+            index,
+            [...citedUserTexts, ...userAllowedNames],
+            [...targetEvidenceTexts, ...targetNamesForMisattribution],
+            citedUserTexts,
+            flags,
+            "founder/startup evidence (shared 'we both' claims must match your user facts too)"
+          );
+          checkSentenceContent(
+            segment,
+            index,
+            [...citedTargetTexts, ...cleanAllowedNames],
+            citedTargetTexts,
+            flags
+          );
+          continue;
+        }
+
         // Rule 1a: First-person claim sentences may only cite u: evidence
         if (citedTargetItems.length > 0) {
           flags.push({

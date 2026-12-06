@@ -357,9 +357,18 @@ export function buildEvidence(
     items.map((item) => [item.id, item])
   );
 
+  const storedReasons = row.matchScore !== null ? (row.matchReasons ?? []) : null;
+  const hasStaleFactRef =
+    storedReasons !== null &&
+    storedReasons.some(
+      (reason) =>
+        reason.user_fact_id !== null &&
+        !itemById.has(`u:${reason.user_fact_id}`)
+    );
+
   const reasons: MatchReason[] =
-    row.matchScore !== null
-      ? [...(row.matchReasons ?? [])]
+    storedReasons !== null && !hasStaleFactRef
+      ? [...storedReasons]
       : scoreMatch(
           userFactRows,
           {
@@ -481,6 +490,22 @@ export function buildEvidence(
       selectedMap.set(pair.userItem.id, pair.userItem);
       selectedMap.set(pair.founderItem.id, pair.founderItem);
     }
+    const sectorItem = items.find(
+      (item) => item.side === "startup" && item.kind === "sector"
+    );
+    const whyGoodItem = items.find(
+      (item) => item.side === "startup" && item.kind === "why_good"
+    );
+    if (sectorItem) selectedMap.set(sectorItem.id, sectorItem);
+    if (whyGoodItem) selectedMap.set(whyGoodItem.id, whyGoodItem);
+    const userLeadBg = items.find(
+      (item) =>
+        item.side === "user" &&
+        (item.kind === "education" ||
+          item.kind === "company" ||
+          item.kind === "interest")
+    );
+    if (userLeadBg) selectedMap.set(userLeadBg.id, userLeadBg);
   } else {
     for (const topic of topicFacts) {
       if (topic.userItem) {
