@@ -21,7 +21,9 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
 import { checkDraft, splitIntoSentences } from "@/lib/claim-guard";
 import {
@@ -140,6 +142,7 @@ export function DraftEditorClient({
   localModelAvailable,
   isFollowup = false,
 }: DraftEditorClientProps) {
+  const { toast } = useToast();
   const [tone, setTone] = React.useState<DraftTone>(
     initialDraft?.tone ?? "casual"
   );
@@ -319,8 +322,10 @@ export function DraftEditorClient({
         throw new Error("Could not save your name.");
       }
       setNameFeedback("Saved");
+      toast({ variant: "success", title: "Sender name updated" });
     } catch {
       setNameFeedback("Could not save name");
+      toast({ variant: "error", title: "Could not save sender name" });
     } finally {
       setSavingName(false);
     }
@@ -480,9 +485,14 @@ export function DraftEditorClient({
         if (controller.signal.aborted) {
           return;
         }
-        setStreamError(
-          err instanceof Error ? err.message : "Could not generate draft."
-        );
+        const msg =
+          err instanceof Error ? err.message : "Could not generate draft.";
+        setStreamError(msg);
+        toast({
+          variant: "error",
+          title: "Draft generation failed",
+          description: msg,
+        });
       } finally {
         if (streamAbortRef.current === controller) {
           streamAbortRef.current = null;
@@ -491,7 +501,7 @@ export function DraftEditorClient({
         }
       }
     },
-    [founderId, isFollowup]
+    [founderId, isFollowup, toast]
   );
 
   React.useEffect(() => {
@@ -704,18 +714,32 @@ export function DraftEditorClient({
                 >
                   Email body
                 </label>
-                <Textarea
-                  ref={textareaRef}
-                  id="draft-body-textarea"
-                  value={body}
-                  onChange={(e) => {
-                    setBody(e.target.value);
-                    setHighlightedSentenceIndex(null);
-                  }}
-                  rows={12}
-                  className="min-h-[260px] font-sans leading-relaxed"
-                  placeholder="Generated draft appears here..."
-                />
+                {isStreaming && !body ? (
+                  <div
+                    aria-label="Generating draft skeleton"
+                    className="min-h-[260px] space-y-3 rounded-md border border-input bg-muted/20 p-4"
+                  >
+                    <Skeleton className="h-4 w-32" />
+                    <Skeleton className="h-4 w-full" />
+                    <Skeleton className="h-4 w-11/12" />
+                    <Skeleton className="h-4 w-4/5" />
+                    <Skeleton className="h-4 w-5/6" />
+                    <Skeleton className="mt-4 h-4 w-24" />
+                  </div>
+                ) : (
+                  <Textarea
+                    ref={textareaRef}
+                    id="draft-body-textarea"
+                    value={body}
+                    onChange={(e) => {
+                      setBody(e.target.value);
+                      setHighlightedSentenceIndex(null);
+                    }}
+                    rows={12}
+                    className="min-h-[260px] font-sans leading-relaxed"
+                    placeholder="Generated draft appears here..."
+                  />
+                )}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -802,12 +826,22 @@ export function DraftEditorClient({
                           prefixedSubject: payload.prefixedSubject ?? subject,
                           outboxPath: payload.outboxPath ?? null,
                         });
+                        toast({
+                          variant: "success",
+                          title: "Test email recorded",
+                          description: `Sent to ${payload.recipient ?? "your test address"} (${payload.mode ?? "dryrun"} mode).`,
+                        });
                       } catch (err) {
-                        setSendError(
+                        const msg =
                           err instanceof Error
                             ? err.message
-                            : "Failed to send test email."
-                        );
+                            : "Failed to send test email.";
+                        setSendError(msg);
+                        toast({
+                          variant: "error",
+                          title: "Send failed",
+                          description: msg,
+                        });
                       } finally {
                         setIsSending(false);
                       }
@@ -1021,7 +1055,7 @@ export function DraftEditorClient({
                       key={`${flag.sentence_index}-${flag.type}-${idx}`}
                       type="button"
                       onClick={() => handleSelectFlag(flag.sentence_index)}
-                      className="flex w-full flex-col items-start gap-1 rounded-md border border-warning/40 bg-background p-3 text-left text-xs transition-colors hover:bg-accent"
+                      className="flex w-full flex-col items-start gap-1 rounded-md border border-warning/40 bg-background p-3 text-left text-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant="outline" className="text-[11px]">

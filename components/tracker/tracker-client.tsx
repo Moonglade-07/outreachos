@@ -43,7 +43,9 @@ import {
 } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/components/ui/toast";
 import type { OutreachStatus } from "@/db/schema";
+import { useFocusTrap } from "@/lib/use-focus-trap";
 import type { TrackerBoardPayload, TrackerRowItem } from "@/lib/tracker";
 import {
   computeTrackerStats,
@@ -193,7 +195,7 @@ function SortableTrackerCard({
           onChange={(e) =>
             onStatusChange(item.id, e.target.value as OutreachStatus)
           }
-          className="h-7 rounded border border-input bg-background px-1.5 text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className="h-7 rounded border border-input bg-background px-1.5 text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {STATUS_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>
@@ -242,7 +244,7 @@ function DroppableColumn({
   return (
     <div
       ref={setNodeRef}
-      className={`flex min-h-[280px] flex-col rounded-lg border p-3 transition-colors ${
+      className={`flex min-h-[280px] w-[280px] shrink-0 flex-col rounded-lg border p-3 transition-colors lg:w-auto lg:shrink ${
         isOver
           ? "border-primary bg-primary/5"
           : "border-border bg-muted/35"
@@ -283,6 +285,7 @@ function DroppableColumn({
 }
 
 export function TrackerClient({ initialData }: TrackerClientProps) {
+  const { toast } = useToast();
   const { data, error, isLoading, mutate } = useSWR<TrackerBoardPayload>(
     "/api/outreach",
     fetchTracker,
@@ -308,6 +311,8 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
   const lastSavedNoteRef = React.useRef<{ id: number; text: string } | null>(
     null
   );
+  const sidePanelRef = React.useRef<HTMLElement | null>(null);
+  const closePanelBtnRef = React.useRef<HTMLButtonElement | null>(null);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -332,15 +337,13 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
     setSavingNote("idle");
   }, [selectedItem?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  React.useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && selectedId !== null) {
-        setSelectedId(null);
-      }
-    }
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [selectedId]);
+  const closeSidePanel = React.useCallback(() => setSelectedId(null), []);
+  useFocusTrap({
+    active: selectedItem !== null,
+    containerRef: sidePanelRef,
+    initialFocusRef: closePanelBtnRef,
+    onClose: closeSidePanel,
+  });
 
   const columnsMap = React.useMemo(() => {
     const map: Record<TrackerColumnKey, TrackerRowItem[]> = {
@@ -403,10 +406,20 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
         },
         { revalidate: false }
       );
+      toast({
+        variant: "success",
+        title: "Demo activity loaded",
+        description: `${nextPayload.items.length} sample cards added.`,
+      });
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Could not load demo activity."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Could not load demo activity.";
+      setActionError(msg);
+      toast({
+        variant: "error",
+        title: "Failed to load demo activity",
+        description: msg,
+      });
     } finally {
       setLoadingDemo(false);
     }
@@ -485,15 +498,24 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
       return true;
     } catch (err) {
       await mutate(previousPayload, { revalidate: false });
-      setActionError(
-        err instanceof Error ? err.message : "Could not save outreach change."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Could not save outreach change.";
+      setActionError(msg);
+      toast({
+        variant: "error",
+        title: "Update failed",
+        description: msg,
+      });
       return false;
     }
   }
 
   function handleStatusChange(itemId: number, nextStatus: OutreachStatus) {
-    void patchOutreachOptimistic(itemId, { status: nextStatus });
+    void patchOutreachOptimistic(itemId, { status: nextStatus }).then((ok) => {
+      if (ok) {
+        toast({ variant: "success", title: "Outreach status updated" });
+      }
+    });
   }
 
   function handleNoteChange(nextText: string) {
@@ -716,17 +738,19 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
         >
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
-            {COLUMNS.map((col) => (
-              <DroppableColumn
-                key={col.key}
-                columnKey={col.key}
-                label={col.label}
-                items={columnsMap[col.key]}
-                onOpen={(item) => setSelectedId(item.id)}
-                onStatusChange={handleStatusChange}
-              />
-            ))}
+          <div className="-mx-2 overflow-x-auto px-2 pb-2">
+            <div className="flex min-w-max gap-4 lg:grid lg:min-w-0 lg:grid-cols-5">
+              {COLUMNS.map((col) => (
+                <DroppableColumn
+                  key={col.key}
+                  columnKey={col.key}
+                  label={col.label}
+                  items={columnsMap[col.key]}
+                  onOpen={(item) => setSelectedId(item.id)}
+                  onStatusChange={handleStatusChange}
+                />
+              ))}
+            </div>
           </div>
 
           <DragOverlay>
@@ -807,7 +831,13 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
                     >
                       <td className="px-4 py-3 font-medium">
                         <div className="flex items-center gap-1.5">
-                          <span>{item.founderName}</span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedId(item.id)}
+                            className="rounded-sm text-left font-medium text-foreground hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            {item.founderName}
+                          </button>
                           {item.isDemo && (
                             <Badge variant="outline" className="text-[10px]">
                               demo
@@ -873,13 +903,17 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
       {/* Side panel */}
       {selectedItem && (
         <div
-          className="fixed inset-0 z-50 flex justify-end bg-black/40"
-          onClick={() => setSelectedId(null)}
+          className="fixed inset-0 z-50 flex justify-end bg-black/50"
+          onClick={closeSidePanel}
         >
           <aside
+            ref={sidePanelRef}
+            role="dialog"
+            aria-modal="true"
             aria-label={`${selectedItem.founderName} details`}
+            tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
-            className="flex h-full w-full max-w-lg flex-col overflow-y-auto border-l border-border bg-background p-6 shadow-xl"
+            className="flex h-full w-full max-w-lg flex-col overflow-y-auto border-l border-border bg-popover p-6 text-popover-foreground shadow-2xl focus-visible:outline-none"
           >
             <div className="flex items-start justify-between gap-4 border-b pb-4">
               <div>
@@ -931,13 +965,14 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
               </div>
 
               <Button
+                ref={closePanelBtnRef}
                 type="button"
                 variant="ghost"
                 size="sm"
                 aria-label="Close panel"
-                onClick={() => setSelectedId(null)}
+                onClick={closeSidePanel}
               >
-                <X className="h-4 w-4" />
+                <X className="h-4 w-4" aria-hidden="true" />
               </Button>
             </div>
 

@@ -13,6 +13,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { useToast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { FactType } from "@/db/schema";
 import type { ExtractedFact } from "@/lib/extract";
@@ -70,6 +71,7 @@ export function FactReview({
   extractionMethod = null,
   extractionDurationMs = null,
 }: FactReviewProps) {
+  const { toast } = useToast();
   const extractedSkills = React.useMemo(
     () => facts.filter((f) => f.type === "skill").map((f) => f.value),
     [facts]
@@ -195,7 +197,13 @@ export function FactReview({
       };
 
       if (!response.ok) {
-        setSaveError(data.error ?? "Failed to save your facts.");
+        const msg = data.error ?? "Failed to save your facts.";
+        setSaveError(msg);
+        toast({
+          variant: "error",
+          title: "Could not save profile",
+          description: msg,
+        });
         return;
       }
 
@@ -204,12 +212,22 @@ export function FactReview({
       }
 
       const count = data.savedCount ?? facts.length;
-      setSavedNotice(
-        `Saved ${count} verified fact${count === 1 ? "" : "s"} to your profile.`
-      );
+      const notice = `Saved ${count} verified fact${count === 1 ? "" : "s"} to your profile.`;
+      setSavedNotice(notice);
+      toast({
+        variant: "success",
+        title: "Profile saved",
+        description: notice,
+      });
       onSaved?.(count);
     } catch {
-      setSaveError("Network error while saving facts. Please try again.");
+      const msg = "Network error while saving facts. Please try again.";
+      setSaveError(msg);
+      toast({
+        variant: "error",
+        title: "Save failed",
+        description: msg,
+      });
     } finally {
       setIsSaving(false);
     }
@@ -316,19 +334,19 @@ export function FactReview({
                             <button
                               type="button"
                               onClick={() => startEdit(index, fact.value)}
-                              className="inline-flex items-center gap-1 text-left hover:underline"
+                              className="inline-flex items-center gap-1 rounded-sm text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                               aria-label={`Edit ${fact.value}`}
                             >
                               <span>{fact.value}</span>
-                              <Pencil className="h-3 w-3 opacity-50 group-hover:opacity-100" />
+                              <Pencil className="h-3 w-3 opacity-50 group-hover:opacity-100" aria-hidden="true" />
                             </button>
                             <button
                               type="button"
                               onClick={() => handleRemove(index)}
-                              className="rounded-sm p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                              className="rounded-sm p-0.5 text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                               aria-label={`Remove ${fact.value}`}
                             >
-                              <X className="h-3 w-3" />
+                              <X className="h-3 w-3" aria-hidden="true" />
                             </button>
                           </Badge>
                         </Tooltip>
@@ -384,7 +402,7 @@ export function FactReview({
                             type="button"
                             disabled={isSelected}
                             onClick={() => handleQuickPickInterest(option)}
-                            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition-colors ${
+                            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                               isSelected
                                 ? "border-primary/40 bg-accent text-muted-foreground opacity-70"
                                 : "border-border bg-background hover:border-primary/60 hover:bg-accent"

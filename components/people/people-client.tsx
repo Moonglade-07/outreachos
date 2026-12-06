@@ -213,8 +213,8 @@ export function PeopleClient({
 
       <Card>
         <CardContent className="pt-6">
-          <div className="grid gap-3 md:grid-cols-5">
-            <div className="relative md:col-span-1">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="relative sm:col-span-2 lg:col-span-1">
               <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-muted-foreground" />
               <Input
                 value={searchInput}
@@ -232,7 +232,7 @@ export function PeopleClient({
                 setPage(1);
               }}
               aria-label="Filter by sector"
-              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
             >
               <option value="all">All sectors</option>
               {filterOptions.sectors.map((item) => (
@@ -249,7 +249,7 @@ export function PeopleClient({
                 setPage(1);
               }}
               aria-label="Filter by city"
-              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
             >
               <option value="all">All cities</option>
               {filterOptions.cities.map((item) => (
@@ -266,7 +266,7 @@ export function PeopleClient({
                 setPage(1);
               }}
               aria-label="Filter by stage"
-              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
             >
               <option value="all">All stages</option>
               {filterOptions.stages.map((item) => (
@@ -356,8 +356,10 @@ export function PeopleClient({
       {data && data.hasProfileFacts && data.items.length === 0 && (
         <Card>
           <CardContent className="flex flex-col items-center justify-center gap-3 py-12 text-center">
-            <p className="text-sm font-medium">
-              No founders match your current search or filters.
+            <p className="text-sm font-medium text-foreground">
+              {savedOnly
+                ? "No saved founders yet. Star founders from a profile or list view to see them here."
+                : "No founders match your current search or filters."}
             </p>
             <Button
               type="button"
@@ -365,7 +367,7 @@ export function PeopleClient({
               size="sm"
               onClick={clearAllFilters}
             >
-              Reset filters
+              {savedOnly ? "Browse all founders" : "Reset filters"}
             </Button>
           </CardContent>
         </Card>

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Bookmark } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
 
 interface SaveToggleButtonProps {
   founderId: number;
@@ -13,6 +14,7 @@ export function SaveToggleButton({
   founderId,
   initialSaved,
 }: SaveToggleButtonProps) {
+  const { toast } = useToast();
   const [saved, setSaved] = React.useState(initialSaved);
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -46,11 +48,20 @@ export function SaveToggleButton({
       }
 
       setSaved(payload.saved);
+      toast({
+        variant: "success",
+        title: payload.saved ? "Founder saved" : "Removed from saved",
+      });
     } catch (err) {
       setSaved(previous);
-      setError(
-        err instanceof Error ? err.message : "Could not update saved state"
-      );
+      const message =
+        err instanceof Error ? err.message : "Could not update saved state";
+      setError(message);
+      toast({
+        variant: "error",
+        title: "Save failed",
+        description: message,
+      });
     } finally {
       setPending(false);
     }

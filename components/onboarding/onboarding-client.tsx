@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/components/ui/toast";
 import { FactReview } from "@/components/onboarding/fact-review";
 import type { ExtractedFact } from "@/lib/extract";
 
@@ -59,6 +60,7 @@ export function OnboardingClient({
   initialFacts,
   startupSectors,
 }: OnboardingClientProps) {
+  const { toast } = useToast();
   const [activeTab, setActiveTab] = React.useState<"upload" | "form">("upload");
   const [facts, setFacts] = React.useState<ExtractedFact[]>(initialFacts);
   const [isDragging, setIsDragging] = React.useState(false);
@@ -133,9 +135,9 @@ export function OnboardingClient({
       };
 
       if (!response.ok) {
-        setErrorMessage(
-          data.error ?? "Failed to extract facts from this PDF."
-        );
+        const msg = data.error ?? "Failed to extract facts from this PDF.";
+        setErrorMessage(msg);
+        toast({ variant: "error", title: "CV extraction failed", description: msg });
         return;
       }
 
@@ -159,14 +161,14 @@ export function OnboardingClient({
           data.method === "ollama"
             ? "local model"
             : "offline heuristic extractor";
-        setStatusMessage(
-          `Extracted ${extracted.length} facts across ${data.totalPages ?? 1} page(s) using ${engineLabel}. Your PDF was not stored.`
-        );
+        const msg = `Extracted ${extracted.length} facts across ${data.totalPages ?? 1} page(s) using ${engineLabel}. Your PDF was not stored.`;
+        setStatusMessage(msg);
+        toast({ variant: "success", title: "CV extracted", description: `${extracted.length} facts ready to review.` });
       }
     } catch {
-      setErrorMessage(
-        "Could not reach the server while reading your PDF. Please try again."
-      );
+      const msg = "Could not reach the server while reading your PDF. Please try again.";
+      setErrorMessage(msg);
+      toast({ variant: "error", title: "Upload error", description: msg });
     } finally {
       setIsProcessing(false);
     }
@@ -244,7 +246,9 @@ export function OnboardingClient({
       };
 
       if (!response.ok) {
-        setErrorMessage(data.error ?? "Failed to load demo profile.");
+        const msg = data.error ?? "Failed to load demo profile.";
+        setErrorMessage(msg);
+        toast({ variant: "error", title: "Demo load failed", description: msg });
         return;
       }
 
@@ -257,8 +261,15 @@ export function OnboardingClient({
       setStatusMessage(
         `Loaded demo IIT Bombay student profile with ${loaded.length} verified facts.`
       );
+      toast({
+        variant: "success",
+        title: "Demo profile loaded",
+        description: `${loaded.length} verified facts added.`,
+      });
     } catch {
-      setErrorMessage("Could not load demo profile. Please try again.");
+      const msg = "Could not load demo profile. Please try again.";
+      setErrorMessage(msg);
+      toast({ variant: "error", title: "Demo load failed", description: msg });
     } finally {
       setIsProcessing(false);
     }
@@ -277,14 +288,23 @@ export function OnboardingClient({
       } | null;
 
       if (!response.ok) {
-        setErrorMessage(data?.error ?? "Failed to load demo activity.");
+        const msg = data?.error ?? "Failed to load demo activity.";
+        setErrorMessage(msg);
+        toast({ variant: "error", title: "Demo activity error", description: msg });
         return;
       }
 
       const count = data?.insertedCount ?? data?.items?.length ?? 6;
       setDemoActivityCount(count);
+      toast({
+        variant: "success",
+        title: "Demo tracker populated",
+        description: `${count} sample outreach entries loaded.`,
+      });
     } catch {
-      setErrorMessage("Could not load demo activity. Please try again.");
+      const msg = "Could not load demo activity. Please try again.";
+      setErrorMessage(msg);
+      toast({ variant: "error", title: "Demo activity error", description: msg });
     } finally {
       setLoadingDemoActivity(false);
     }
@@ -358,7 +378,7 @@ export function OnboardingClient({
                     fileInputRef.current?.click();
                   }
                 }}
-                className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-10 text-center transition-colors ${
+                className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-10 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
                   isDragging
                     ? "border-primary bg-accent/60"
                     : "border-border hover:border-primary/60 hover:bg-accent/30"

@@ -294,7 +294,7 @@ export function WhyMatchPopover({
                   maxWidth: "min(420px, 92vw)",
                   maxHeight: "80vh",
                 }}
-                className="w-full overflow-y-auto rounded-xl border border-border bg-popover p-4 text-xs text-popover-foreground shadow-2xl focus-visible:outline-none"
+                className="w-full overflow-y-auto rounded-xl border border-border bg-popover p-4 text-xs text-popover-foreground shadow-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {dialogBody}
               </div>
@@ -316,7 +316,7 @@ export function WhyMatchPopover({
                 maxWidth: "min(420px, 92vw)",
                 maxHeight: "80vh",
               }}
-              className="z-50 overflow-y-auto rounded-lg border border-border bg-popover p-4 text-xs text-popover-foreground shadow-xl focus-visible:outline-none"
+              className="z-50 overflow-y-auto rounded-lg border border-border bg-popover p-4 text-xs text-popover-foreground shadow-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {dialogBody}
             </div>,
