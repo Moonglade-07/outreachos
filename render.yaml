@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: outreachos
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOSTED_DEMO
+        value: "true"
+      - key: SIMILARITY_MODE
+        value: lexical
+      - key: DISABLE_LOCAL_MODEL
+        value: "true"
+      - key: SMTP_MODE
+        value: dryrun
+      - key: SHOW_EMAILS
+        value: "false"
+      - key: VERIFIER_SMTP
+        value: off
+      - key: VERIFIER_URL
+        value: http://127.0.0.1:8080
+      - key: SQLITE_DB_PATH
+        value: /app/storage/outreachos.db
