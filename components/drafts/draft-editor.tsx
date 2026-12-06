@@ -47,6 +47,7 @@ export interface InitialDraftData {
   sentences: DraftSentence[];
   evidenceUsed: EvidenceRef[];
   flags: ClaimFlag[];
+  fallbackReason?: string | null;
   status?: string;
 }
 
@@ -60,6 +61,7 @@ interface DraftEditorClientProps {
   baseAllowedNames: string[];
   noDirectOverlap: boolean;
   testRecipientConfigured: boolean;
+  localModelAvailable: boolean;
 }
 
 function buildClientAllowedNames(
@@ -134,6 +136,7 @@ export function DraftEditorClient({
   baseAllowedNames,
   noDirectOverlap,
   testRecipientConfigured,
+  localModelAvailable,
 }: DraftEditorClientProps) {
   const [tone, setTone] = React.useState<DraftTone>(
     initialDraft?.tone ?? "casual"
@@ -173,6 +176,10 @@ export function DraftEditorClient({
   const [streamStatus, setStreamStatus] = React.useState<string>("");
   const [streamTokens, setStreamTokens] = React.useState<string>("");
   const [streamError, setStreamError] = React.useState<string | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = React.useState<number>(0);
+  const [fallbackReason, setFallbackReason] = React.useState<string | null>(
+    initialDraft?.fallbackReason ?? null
+  );
 
   const [highlightedSentenceIndex, setHighlightedSentenceIndex] =
     React.useState<number | null>(null);
@@ -317,16 +324,38 @@ export function DraftEditorClient({
     }
   }
 
+  React.useEffect(() => {
+    if (!isStreaming) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const startMs = performance.now();
+    setElapsedSeconds(0);
+    const timer = setInterval(() => {
+      setElapsedSeconds((performance.now() - startMs) / 1000);
+    }, 200);
+    return () => clearInterval(timer);
+  }, [isStreaming]);
+
   const startGeneration = React.useCallback(
-    async (requestedTone: DraftTone, requestedName: string) => {
+    async (
+      requestedTone: DraftTone,
+      requestedName: string,
+      requestedMode: "template" | "ollama" = "template"
+    ) => {
       streamAbortRef.current?.abort();
       const controller = new AbortController();
       streamAbortRef.current = controller;
 
       setIsStreaming(true);
-      setStreamStatus("Preparing evidence and contacting model...");
+      setStreamStatus(
+        requestedMode === "ollama"
+          ? "Running local AI model..."
+          : "Generating template draft..."
+      );
       setStreamTokens("");
       setStreamError(null);
+      setFallbackReason(null);
       setHighlightedSentenceIndex(null);
 
       try {
@@ -337,6 +366,7 @@ export function DraftEditorClient({
           body: JSON.stringify({
             founderId,
             tone: requestedTone,
+            mode: requestedMode,
             userName: requestedName.trim() || undefined,
           }),
         });
@@ -394,6 +424,10 @@ export function DraftEditorClient({
                 : formatDraftBody(finalDraft.sentences);
             const finalEvidence = (parsed.evidence_used ?? []) as EvidenceRef[];
             const finalMethod = parsed.method as DraftGenerationMethod;
+            const finalFallbackReason =
+              typeof parsed.fallbackReason === "string"
+                ? parsed.fallbackReason
+                : null;
             const finalDuration = Number(parsed.durationMs ?? 0);
             const finalNoOverlap = Boolean(parsed.noDirectOverlap);
             const finalFlags = (parsed.flags ?? []) as ClaimFlag[];
@@ -410,6 +444,7 @@ export function DraftEditorClient({
             setGeneratedSentences(finalDraft.sentences);
             setEvidenceUsed(finalEvidence);
             setMethod(finalMethod);
+            setFallbackReason(finalFallbackReason);
             setDurationMs(finalDuration);
             setDraftNoOverlap(finalNoOverlap);
             setGuardResult({
@@ -455,7 +490,7 @@ export function DraftEditorClient({
   React.useEffect(() => {
     if (!initialDraft && !autoTriggeredRef.current) {
       autoTriggeredRef.current = true;
-      void startGeneration(tone, userName);
+      void startGeneration(tone, userName, "template");
     }
     return () => {
       streamAbortRef.current?.abort();
@@ -593,7 +628,10 @@ export function DraftEditorClient({
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-2 font-medium text-foreground">
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-                      {streamStatus || "Streaming draft..."}
+                      {streamStatus || "Streaming draft..."} ·{" "}
+                      <span className="tabular-nums">
+                        {elapsedSeconds.toFixed(1)}s
+                      </span>
                     </span>
                     <Button
                       type="button"
@@ -609,6 +647,15 @@ export function DraftEditorClient({
                       {streamTokens}
                     </pre>
                   )}
+                </div>
+              )}
+
+              {fallbackReason && !isStreaming && (
+                <div
+                  role="status"
+                  className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground"
+                >
+                  {fallbackReason}
                 </div>
               )}
 
@@ -666,7 +713,9 @@ export function DraftEditorClient({
                     type="button"
                     variant="outline"
                     disabled={isStreaming || isSending}
-                    onClick={() => void startGeneration(tone, userName)}
+                    onClick={() =>
+                      void startGeneration(tone, userName, "template")
+                    }
                   >
                     <RefreshCw
                       className={
@@ -675,6 +724,22 @@ export function DraftEditorClient({
                     />
                     Regenerate
                   </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={!localModelAvailable || isStreaming || isSending}
+                    onClick={() =>
+                      void startGeneration(tone, userName, "ollama")
+                    }
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    Rewrite with AI (experimental, slow on CPU)
+                  </Button>
+                  {!localModelAvailable && (
+                    <span className="text-xs text-muted-foreground">
+                      Needs a local model
+                    </span>
+                  )}
                   <Button
                     type="button"
                     disabled={

@@ -22,10 +22,13 @@ import { fetchWithTimeout } from "./http.ts";
 
 export const OLLAMA_DRAFT_TIMEOUT_MS = 60_000;
 
+export type DraftRequestedMode = "template" | "ollama";
+
 export interface GenerateDraftOptions {
   userId: number;
   founderId: number;
   tone: DraftTone;
+  mode?: DraftRequestedMode;
   userName?: string;
   ollamaUrl?: string;
   model?: string;
@@ -41,12 +44,33 @@ export interface GenerateDraftResult {
   body: string;
   flags: ClaimFlag[];
   method: DraftGenerationMethod;
+  fallbackReason: string | null;
   evidence_used: EvidenceItem[];
   all_evidence: EvidenceItem[];
   allowedNames: string[];
   durationMs: number;
   noDirectOverlap: boolean;
   tone: DraftTone;
+}
+
+export async function isLocalModelAvailable(
+  ollamaUrl: string = OLLAMA_URL
+): Promise<boolean> {
+  if (
+    process.env.DISABLE_LOCAL_MODEL?.trim().toLowerCase() === "true" ||
+    ollamaUrl.trim().toLowerCase() === "off" ||
+    ollamaUrl.trim().toLowerCase() === "none"
+  ) {
+    return false;
+  }
+
+  try {
+    const endpoint = `${ollamaUrl.replace(/\/+$/, "")}/api/tags`;
+    const response = await fetchWithTimeout(endpoint, { method: "GET" }, 800);
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 function formatUserSharedPhrase(item: EvidenceItem, tone: DraftTone): string {
@@ -589,90 +613,106 @@ export async function generateDraft(
     context.startup.name
   );
 
+  const requestedMode: DraftRequestedMode = options.mode ?? "template";
   const ollamaUrl = options.ollamaUrl?.trim() || OLLAMA_URL;
   const model = options.model?.trim() || OLLAMA_MODEL;
   const timeoutMs = options.timeoutMs ?? OLLAMA_DRAFT_TIMEOUT_MS;
 
   let chosenDraft: StructuredDraft | null = null;
   let method: DraftGenerationMethod = "template";
+  let fallbackReason: string | null = null;
 
-  try {
-    options.onStatus?.("Generating draft with local model...");
-    const prompt1 = buildDraftPrompt(context, options.tone, cleanUserName);
-    const attempt1 = await callOllamaGenerate({
-      ollamaUrl,
-      model,
-      prompt: prompt1,
-      timeoutMs,
-      signal: options.signal,
-      onToken: options.onToken,
-    });
+  if (requestedMode === "ollama") {
+    try {
+      options.onStatus?.("Generating draft with local model...");
+      const prompt1 = buildDraftPrompt(context, options.tone, cleanUserName);
+      const attempt1 = await callOllamaGenerate({
+        ollamaUrl,
+        model,
+        prompt: prompt1,
+        timeoutMs,
+        signal: options.signal,
+        onToken: options.onToken,
+      });
 
-    if (attempt1.reachable) {
-      const parsed1 = parseModelDraftJson(attempt1.rawText);
-      const check1 = parsed1
-        ? checkDraft(parsed1, context.selectedItems, allowedNames, {
-            founderName: context.founder.name,
-            userName: cleanUserName,
-            startupName: context.startup.name,
-          })
-        : null;
+      if (attempt1.reachable) {
+        const parsed1 = parseModelDraftJson(attempt1.rawText);
+        const check1 = parsed1
+          ? checkDraft(parsed1, context.selectedItems, allowedNames, {
+              founderName: context.founder.name,
+              userName: cleanUserName,
+              startupName: context.startup.name,
+            })
+          : null;
 
-      if (parsed1 && check1 && check1.ok) {
-        chosenDraft = parsed1;
-        method = "ollama";
-      } else {
-        const correctionText = !parsed1
-          ? "Output was not valid JSON matching {subject, sentences: [{text, kind, evidence_ids}]}."
-          : check1!.flags
-              .map(
-                (flag) =>
-                  `- Sentence ${flag.sentence_index} [${flag.type}]: ${flag.detail}`
-              )
-              .join("\n");
-
-        options.onStatus?.("Retrying model with claim-guard feedback...");
-        const prompt2 = buildDraftPrompt(
-          context,
-          options.tone,
-          cleanUserName,
-          correctionText
-        );
-        const attempt2 = await callOllamaGenerate({
-          ollamaUrl,
-          model,
-          prompt: prompt2,
-          timeoutMs,
-          signal: options.signal,
-          onToken: options.onToken,
-        });
-
-        if (attempt2.reachable) {
-          const parsed2 = parseModelDraftJson(attempt2.rawText);
-          const check2 = parsed2
-            ? checkDraft(parsed2, context.selectedItems, allowedNames, {
-                founderName: context.founder.name,
-                userName: cleanUserName,
-                startupName: context.startup.name,
-              })
-            : null;
-          if (parsed2 && check2 && check2.ok) {
-            chosenDraft = parsed2;
-            method = "ollama";
-          } else {
-            method = "template (guard rejected model output)";
-          }
+        if (parsed1 && check1 && check1.ok) {
+          chosenDraft = parsed1;
+          method = "ollama";
         } else {
-          method = "template";
+          const correctionText = !parsed1
+            ? "Output was not valid JSON matching {subject, sentences: [{text, kind, evidence_ids}]}."
+            : check1!.flags
+                .map(
+                  (flag) =>
+                    `- Sentence ${flag.sentence_index} [${flag.type}]: ${flag.detail}`
+                )
+                .join("\n");
+
+          options.onStatus?.("Retrying model with claim-guard feedback...");
+          const prompt2 = buildDraftPrompt(
+            context,
+            options.tone,
+            cleanUserName,
+            correctionText
+          );
+          const attempt2 = await callOllamaGenerate({
+            ollamaUrl,
+            model,
+            prompt: prompt2,
+            timeoutMs,
+            signal: options.signal,
+            onToken: options.onToken,
+          });
+
+          if (attempt2.reachable) {
+            const parsed2 = parseModelDraftJson(attempt2.rawText);
+            const check2 = parsed2
+              ? checkDraft(parsed2, context.selectedItems, allowedNames, {
+                  founderName: context.founder.name,
+                  userName: cleanUserName,
+                  startupName: context.startup.name,
+                })
+              : null;
+            if (parsed2 && check2 && check2.ok) {
+              chosenDraft = parsed2;
+              method = "ollama";
+            } else {
+              method = "template (guard rejected model output)";
+              fallbackReason = !parsed2
+                ? "Model output was invalid JSON after retry."
+                : `Guard rejected model output: ${check2!.flags
+                    .slice(0, 2)
+                    .map((f) => `${f.type} (${f.detail})`)
+                    .join("; ")}`;
+            }
+          } else {
+            method = "template";
+            fallbackReason =
+              "Local model timed out or stopped responding during retry; used template.";
+          }
         }
+      } else {
+        method = "template";
+        fallbackReason = `Local model (${model}) at ${ollamaUrl} was unreachable; used template.`;
       }
+    } catch (error) {
+      if (options.signal?.aborted) {
+        throw error;
+      }
+      // Ollama unreachable, timed out, or failed -> deterministic template fallback
+      method = "template";
+      fallbackReason = `Local model (${model}) was unavailable or timed out; used template.`;
     }
-  } catch (error) {
-    if (options.signal?.aborted) {
-      throw error;
-    }
-    // Ollama unreachable, timed out, or failed -> deterministic template fallback
-    method = "template";
   }
 
   if (!chosenDraft) {
@@ -696,6 +736,7 @@ export async function generateDraft(
     sentences: chosenDraft.sentences,
     evidenceUsed: context.selectedItems,
     flags: finalCheck.flags,
+    fallbackReason,
   };
 
   const inserted = db
@@ -721,6 +762,7 @@ export async function generateDraft(
     body,
     flags: finalCheck.flags,
     method,
+    fallbackReason,
     evidence_used: context.selectedItems,
     all_evidence: context.items,
     allowedNames,

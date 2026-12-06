@@ -18,6 +18,7 @@ import {
 import { db } from "@/db";
 import { drafts, founders, startups, type DraftStoredPayload } from "@/db/schema";
 import { TEST_RECIPIENT } from "@/lib/config";
+import { isLocalModelAvailable } from "@/lib/draft";
 import { buildEvidence } from "@/lib/evidence";
 import { getSessionUser } from "@/lib/session";
 
@@ -134,6 +135,7 @@ export default async function DraftPage({ params }: DraftPageProps) {
       sentences: payload.sentences,
       evidenceUsed: payload.evidenceUsed,
       flags: payload.flags,
+      fallbackReason: payload.fallbackReason ?? null,
       status: latestDraftRow.status,
     };
   }
@@ -141,6 +143,7 @@ export default async function DraftPage({ params }: DraftPageProps) {
   const testRecipientConfigured = Boolean(
     process.env.TEST_RECIPIENT?.trim() || TEST_RECIPIENT
   );
+  const localModelAvailable = await isLocalModelAvailable();
 
   return (
     <main className="mx-auto flex min-h-screen max-w-6xl flex-col gap-6 px-6 py-10">
@@ -181,6 +184,7 @@ export default async function DraftPage({ params }: DraftPageProps) {
         baseAllowedNames={evidenceContext.allowedNames}
         noDirectOverlap={evidenceContext.noDirectOverlap}
         testRecipientConfigured={testRecipientConfigured}
+        localModelAvailable={localModelAvailable}
       />
     </main>
   );
