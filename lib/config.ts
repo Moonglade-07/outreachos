@@ -1,0 +1,25 @@
+export const DEFAULT_FETCH_TIMEOUT_MS = 8000;
+
+export const TIMEOUTS = {
+  defaultMs: DEFAULT_FETCH_TIMEOUT_MS,
+  ollamaMs: 30000,
+  verifierMs: 8000,
+  smtpMs: 10000,
+} as const;
+
+export const PAGINATION = {
+  defaultLimit: 20,
+  maxLimit: 100,
+} as const;
+
+export const OLLAMA_URL =
+  process.env.OLLAMA_URL?.trim() || "http://127.0.0.1:11434";
+
+export const VERIFIER_URL =
+  process.env.VERIFIER_URL?.trim() || "http://127.0.0.1:8080";
+
+export const TEST_RECIPIENT =
+  process.env.TEST_RECIPIENT?.trim() || "";
+
+export const SQLITE_DB_PATH =
+  process.env.SQLITE_DB_PATH?.trim() || "outreachos.db";
