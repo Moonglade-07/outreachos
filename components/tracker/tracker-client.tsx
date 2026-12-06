@@ -21,9 +21,11 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
+  AlertCircle,
   ArrowUpDown,
   Clock,
   ExternalLink,
+  Inbox,
   LayoutGrid,
   Table2,
   X,
@@ -39,6 +41,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import type { OutreachStatus } from "@/db/schema";
 import type { TrackerBoardPayload, TrackerRowItem } from "@/lib/tracker";
@@ -267,7 +270,7 @@ function DroppableColumn({
 }
 
 export function TrackerClient({ initialData }: TrackerClientProps) {
-  const { data, mutate } = useSWR<TrackerBoardPayload>(
+  const { data, error, isLoading, mutate } = useSWR<TrackerBoardPayload>(
     "/api/outreach",
     fetchTracker,
     {
@@ -298,6 +301,7 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
   );
 
   const items = React.useMemo(() => data?.items ?? [], [data]);
+  const stats = React.useMemo(() => computeTrackerStats(items), [items]);
   const selectedItem = React.useMemo(
     () => items.find((item) => item.id === selectedId) ?? null,
     [items, selectedId]
@@ -566,6 +570,45 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
         </div>
       </div>
 
+      {/* Stats row */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {[
+          { label: "Contacted", value: stats.contacted },
+          { label: "Replied", value: stats.replied },
+          { label: "Reply rate", value: stats.replyRateLabel },
+          { label: "Follow-ups due", value: stats.followupsDue },
+        ].map((stat) => (
+          <Card key={stat.label}>
+            <CardHeader className="pb-2">
+              <CardDescription>{stat.label}</CardDescription>
+              <CardTitle className="text-2xl tabular-nums">
+                {stat.value}
+              </CardTitle>
+            </CardHeader>
+          </Card>
+        ))}
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>Failed to load outreach tracker.</span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void mutate()}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+
       {actionError && (
         <div
           role="alert"
@@ -575,7 +618,42 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
         </div>
       )}
 
-      {viewMode === "board" ? (
+      {isLoading && !data ? (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
+          {COLUMNS.map((col) => (
+            <div
+              key={col.key}
+              className="space-y-3 rounded-lg border border-border bg-muted/35 p-3"
+            >
+              <Skeleton className="h-5 w-24" />
+              <Skeleton className="h-24 w-full" />
+              <Skeleton className="h-24 w-full" />
+            </div>
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center gap-4 py-14 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+              <Inbox className="h-5 w-5 text-muted-foreground" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-foreground">
+                No outreach yet. Draft an email from a founder profile.
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Drafts and test sends automatically appear here so you can track
+                follow-ups and replies.
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button size="sm" asChild>
+                <Link href="/people">Browse ranked founders</Link>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      ) : viewMode === "board" ? (
         <DndContext
           sensors={sensors}
           collisionDetection={closestCorners}
