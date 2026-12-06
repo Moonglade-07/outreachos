@@ -407,6 +407,23 @@ Data: Google BigQuery, BigQuery`;
     ]);
   });
 
+  it("trims trailing location text after a comma on dash-separated project titles", () => {
+    const vocab = loadDbVocabulary();
+    const cv = `Experience
+Future Founders Internship @ OkCredit | Dec 2024 – Jan 2025
+EatUp — Hyperlocal Food Delivery, Jadugora, Jharkhand
+EatUp - Hyperlocal Food Delivery (Kotlin, Jetpack Compose), Bengaluru, India`;
+
+    const facts = extractFactsHeuristic(cv, vocab);
+    const projects = facts
+      .filter((f) => f.type === "project")
+      .map((f) => f.value);
+    assert.deepEqual(projects, [
+      "EatUp — Hyperlocal Food Delivery",
+      "EatUp - Hyperlocal Food Delivery (Kotlin, Jetpack Compose)",
+    ]);
+  });
+
   it("applies header, fragment, product-company, and stopword filters to Ollama results and sets num_ctx 4096", async () => {
     const originalFetch = globalThis.fetch;
     let capturedBody: {

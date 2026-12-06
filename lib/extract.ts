@@ -1479,6 +1479,19 @@ function balanceParentheses(input: string): string {
   return collapseWhitespace(result).replace(/[,|;:\s—–-]+$/, "").trim();
 }
 
+function stripCommaTailOutsideParens(input: string): string {
+  let depth = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === "(") depth++;
+    else if (ch === ")" && depth > 0) depth--;
+    else if (ch === "," && depth === 0) {
+      return input.slice(0, i).trim();
+    }
+  }
+  return input;
+}
+
 export function cleanProjectTitle(raw: string): string {
   let cleaned = stripLeadingDecorations(collapseWhitespace(raw));
   cleaned = cleaned.replace(/\s*\[[^\]]*\]/g, "");
@@ -1488,7 +1501,11 @@ export function cleanProjectTitle(raw: string): string {
   );
   cleaned = cleaned.replace(DATE_SPAN_OR_MONTH_TAIL, "");
   cleaned = cleaned.replace(/\s*[|—–-]\s*$/, "").trim();
-  return balanceParentheses(cleaned);
+  const balanced = balanceParentheses(cleaned);
+  if (/\s+[—–-]\s+/.test(balanced)) {
+    return stripCommaTailOutsideParens(balanced);
+  }
+  return balanced;
 }
 
 export function extractProjectTitle(
