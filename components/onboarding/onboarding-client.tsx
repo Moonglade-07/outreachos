@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   FileText,
   FileUp,
+  Sparkles,
 } from "lucide-react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
@@ -204,6 +205,37 @@ export function OnboardingClient({
     setFormValues((prev) => ({ ...prev, [key]: value }));
   }
 
+  async function handleLoadDemo() {
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setIsProcessing(true);
+
+    try {
+      const response = await fetch("/api/onboarding/demo", {
+        method: "POST",
+      });
+      const data = (await response.json()) as {
+        facts?: ExtractedFact[];
+        error?: string;
+      };
+
+      if (!response.ok) {
+        setErrorMessage(data.error ?? "Failed to load demo profile.");
+        return;
+      }
+
+      const loaded = data.facts ?? [];
+      setFacts(loaded);
+      setStatusMessage(
+        `Loaded demo IIT Bombay student profile with ${loaded.length} verified facts.`
+      );
+    } catch {
+      setErrorMessage("Could not load demo profile. Please try again.");
+    } finally {
+      setIsProcessing(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -223,6 +255,15 @@ export function OnboardingClient({
             keep structured, verifiable facts — never the uploaded file.
           </p>
         </div>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => void handleLoadDemo()}
+          disabled={isProcessing}
+        >
+          <Sparkles className="h-4 w-4" />
+          Try demo profile
+        </Button>
       </div>
 
       <Card>
