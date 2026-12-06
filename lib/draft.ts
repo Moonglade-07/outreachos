@@ -2,7 +2,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "../db/index.ts";
 import { drafts, outreach, type DraftStoredPayload } from "../db/schema.ts";
 import { checkDraft } from "./claim-guard.ts";
-import { OLLAMA_MODEL, OLLAMA_URL } from "./config.ts";
+import { OLLAMA_MODEL, OLLAMA_URL, isLocalModelDisabled } from "./config.ts";
 import {
   formatDraftBody,
   structuredDraftSchema,
@@ -61,7 +61,7 @@ export async function isLocalModelAvailable(
   ollamaUrl: string = OLLAMA_URL
 ): Promise<boolean> {
   if (
-    process.env.DISABLE_LOCAL_MODEL?.trim().toLowerCase() === "true" ||
+    isLocalModelDisabled() ||
     ollamaUrl.trim().toLowerCase() === "off" ||
     ollamaUrl.trim().toLowerCase() === "none"
   ) {
@@ -975,7 +975,10 @@ export async function generateDraft(
   let method: DraftGenerationMethod = "template";
   let fallbackReason: string | null = null;
 
-  if (requestedMode === "ollama") {
+  if (requestedMode === "ollama" && isLocalModelDisabled()) {
+    method = "template";
+    fallbackReason = "Local model is disabled; used template.";
+  } else if (requestedMode === "ollama") {
     try {
       options.onStatus?.(
         isFollowup

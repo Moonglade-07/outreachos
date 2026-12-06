@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "../db/index.ts";
 import { founderEmbeddings } from "../db/schema.ts";
+import { getSimilarityMode } from "./config.ts";
 import type { MatchInputFact } from "./match.ts";
 
 export const EMBEDDING_MODEL = "Xenova/all-MiniLM-L6-v2";
@@ -192,7 +193,9 @@ export async function computeFounderSimilarities(
   options: SimilarityOptions = {}
 ): Promise<SimilarityResult> {
   const userText = buildUserFactsText(userFacts);
-  if (!userText || entries.length === 0 || options.forceLexical) {
+  const forceLexical =
+    Boolean(options.forceLexical) || getSimilarityMode() === "lexical";
+  if (!userText || entries.length === 0 || forceLexical) {
     return computeLexicalScores(userText, entries);
   }
 

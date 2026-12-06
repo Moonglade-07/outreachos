@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/card";
 import { db } from "@/db";
 import { founders, matches, savedFounders, startups } from "@/db/schema";
+import { isShowEmailsEnabled } from "@/lib/config";
 import {
   explainEmailConfidence,
   formatEmailBadge,
@@ -166,8 +167,7 @@ export default async function FounderProfilePage({
       .map((reason) => reason.evidence.toLowerCase())
   );
 
-  const showFullEmails =
-    process.env.SHOW_EMAILS?.trim().toLowerCase() === "true";
+  const showFullEmails = isShowEmailsEnabled();
   const displayedEmail = row.email
     ? showFullEmails
       ? row.email

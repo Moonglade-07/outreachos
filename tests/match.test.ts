@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 import { sqlite } from "../db/index.ts";
+import {
+  getSimilarityMode,
+  isHostedDemo,
+  isLocalModelDisabled,
+  isShowEmailsEnabled,
+} from "../lib/config.ts";
+import { isLocalModelAvailable } from "../lib/draft.ts";
+import { extractFactsWithMeta } from "../lib/extract.ts";
 import { matchLabel } from "../lib/match-config.ts";
 import { scoreMatch, type MatchInputFact } from "../lib/match.ts";
 import {
+  computeFounderSimilarities,
   cosineSimilarity,
   lexicalJaccardSimilarity,
 } from "../lib/similarity.ts";
@@ -256,5 +265,102 @@ describe("matchLabel thresholds", () => {
     assert.equal(matchLabel(7), "Low");
     assert.equal(matchLabel(0), "Low");
     assert.equal(matchLabel(-5), "Low");
+  });
+});
+
+describe("hosted-demo runtime flags and lexical similarity mode", () => {
+  it("resolves SIMILARITY_MODE default to semantic and switches cleanly to lexical", async () => {
+    const prevMode = process.env.SIMILARITY_MODE;
+    try {
+      delete process.env.SIMILARITY_MODE;
+      assert.equal(getSimilarityMode(), "semantic");
+
+      process.env.SIMILARITY_MODE = "lexical";
+      assert.equal(getSimilarityMode(), "lexical");
+
+      const result = await computeFounderSimilarities(
+        [
+          { id: 1, type: "skill", value: "Python" },
+          { id: 2, type: "interest", value: "voice AI" },
+        ],
+        [
+          {
+            founderId: 101,
+            bio: "Building voice AI tools in Python",
+            skills: ["Python"],
+            interests: ["voice AI"],
+            whyGood: "voice AI startup",
+          },
+          {
+            founderId: 102,
+            bio: "Hardware logistics supply chain",
+            skills: ["SolidWorks"],
+            interests: ["robotics"],
+            whyGood: "warehousing",
+          },
+        ]
+      );
+
+      assert.equal(result.mode, "lexical");
+      assert.ok((result.scores.get(101) ?? 0) > (result.scores.get(102) ?? 0));
+
+      const matched = scoreMatch(
+        [{ id: 1, type: "skill", value: "Python" }],
+        BASE_FOUNDER,
+        BASE_STARTUP,
+        {
+          semanticSimilarity: result.scores.get(101) ?? 0,
+          similarityMode: result.mode,
+        }
+      );
+      assert.equal(matched.breakdown.similarity_mode, "lexical");
+    } finally {
+      if (prevMode === undefined) {
+        delete process.env.SIMILARITY_MODE;
+      } else {
+        process.env.SIMILARITY_MODE = prevMode;
+      }
+    }
+  });
+
+  it("enforces SHOW_EMAILS=false when HOSTED_DEMO=true and exposes runtime flags", () => {
+    assert.equal(isShowEmailsEnabled("true", "false"), true);
+    assert.equal(isShowEmailsEnabled("true", "true"), false);
+    assert.equal(isShowEmailsEnabled("false", "true"), false);
+    assert.equal(isHostedDemo("true"), true);
+    assert.equal(isHostedDemo("false"), false);
+    assert.equal(isLocalModelDisabled("true"), true);
+    assert.equal(isLocalModelDisabled("false"), false);
+  });
+
+  it("skips Ollama network requests completely when DISABLE_LOCAL_MODEL=true", async () => {
+    const prevDisable = process.env.DISABLE_LOCAL_MODEL;
+    const prevFetch = globalThis.fetch;
+    let fetchCount = 0;
+
+    globalThis.fetch = (async () => {
+      fetchCount += 1;
+      throw new Error("Network call should not happen when DISABLE_LOCAL_MODEL=true");
+    }) as typeof fetch;
+
+    try {
+      process.env.DISABLE_LOCAL_MODEL = "true";
+      assert.equal(await isLocalModelAvailable("http://127.0.0.1:11434"), false);
+
+      const extracted = await extractFactsWithMeta(
+        "EDUCATION\nIIT Bombay\nSKILLS\nPython, TypeScript",
+        { vocabulary: { institutions: ["IIT Bombay"], companies: [], skillsAndInterests: ["Python", "TypeScript"] } }
+      );
+      assert.equal(extracted.method, "heuristic");
+      assert.ok(extracted.facts.length > 0);
+      assert.equal(fetchCount, 0);
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevDisable === undefined) {
+        delete process.env.DISABLE_LOCAL_MODEL;
+      } else {
+        process.env.DISABLE_LOCAL_MODEL = prevDisable;
+      }
+    }
   });
 });

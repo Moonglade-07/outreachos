@@ -5,6 +5,7 @@ import {
   OLLAMA_EXTRACT_TIMEOUT_MS,
   OLLAMA_MODEL,
   OLLAMA_URL,
+  isLocalModelDisabled,
 } from "./config.ts";
 
 export interface ExtractedFact {
@@ -1819,7 +1820,8 @@ export async function extractFactsWithMeta(
     extractFactsHeuristic(text, vocabulary)
   );
 
-  if (!options.disableLlm) {
+  const skipLlm = Boolean(options.disableLlm) || isLocalModelDisabled();
+  if (!skipLlm) {
     const [llmFacts, heuristicFacts] = await Promise.all([
       extractFactsWithOllama(text, preprocessed, vocabulary.companies, {
         ollamaUrl: options.ollamaUrl ?? OLLAMA_URL,

@@ -1,7 +1,8 @@
+import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
-import { SQLITE_DB_PATH } from "../lib/config.ts";
+import { getSqliteDbPath } from "../lib/config.ts";
 import * as schema from "./schema.ts";
 
 type DbInstance = BetterSQLite3Database<typeof schema>;
@@ -12,7 +13,8 @@ const globalForDb = globalThis as typeof globalThis & {
 };
 
 function createConnection(): { sqlite: Database.Database; db: DbInstance } {
-  const dbPath = path.resolve(process.cwd(), SQLITE_DB_PATH);
+  const dbPath = path.resolve(process.cwd(), getSqliteDbPath());
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const sqlite = new Database(dbPath);
   sqlite.pragma("journal_mode = WAL");
   sqlite.pragma("foreign_keys = ON");
