@@ -276,7 +276,13 @@ function buildDraftPrompt(
   corrections?: string
 ): string {
   const wordTarget = tone === "short" ? "50-70 words" : "90-120 words";
-  const evidenceLines = context.selectedItems
+  const senderFacts = context.selectedItems.filter((i) => i.side === "user");
+  const targetFacts = context.selectedItems.filter((i) => i.side !== "user");
+
+  const senderLines = senderFacts
+    .map((item) => `- [${item.id}] (${item.kind}): ${item.text}`)
+    .join("\n");
+  const targetLines = targetFacts
     .map((item) => `- [${item.id}] (${item.side} ${item.kind}): ${item.text}`)
     .join("\n");
 
@@ -289,26 +295,30 @@ function buildDraftPrompt(
     : "";
 
   return [
-    "Write a cold internship outreach email as STRICT JSON matching this exact schema:",
-    `{"subject":"string","sentences":[{"text":"string","kind":"claim|neutral","evidence_ids":["string"]}]}`,
+    "Write a cold internship outreach email as ONE valid JSON object matching this exact schema (output ONLY raw JSON, no duplicate keys):",
+    `{"subject":"Quick note about Startup","sentences":[{"text":"Hi Name,","kind":"neutral","evidence_ids":[]},{"text":"One factual claim sentence referencing exact facts.","kind":"claim","evidence_ids":["u:...","f:..."]},{"text":"Would you be open to a 15-minute chat for advice on internships?","kind":"neutral","evidence_ids":[]},{"text":"Thanks,\\nSender","kind":"neutral","evidence_ids":[]}]}`,
     "",
     "Participants (the ONLY proper names allowed in neutral sentences):",
     `- Founder: ${context.founder.name}`,
     `- Startup: ${context.startup.name}`,
     `- Sender: ${userName}`,
     "",
-    "Selected evidence items (THE ONLY FACTS YOU MAY USE):",
-    evidenceLines || "- (none)",
+    "Sender facts (ONLY claim these about Sender):",
+    senderLines || "- (none)",
+    "",
+    "Founder / Startup facts (ONLY claim these about Founder or Startup):",
+    targetLines || "- (none)",
     "",
     "Rules:",
-    `1. Tone: ${tone}. Target body length: ${wordTarget}.`,
+    `1. Tone: ${tone}. Target body length: ${wordTarget}. Write subjects in sentence case (e.g. "Quick note about ${context.startup.name}").`,
     `2. ${overlapNote}`,
-    '3. Every factual statement must have "kind": "claim" and non-empty "evidence_ids" referencing exact IDs from above.',
-    `4. "neutral" sentences ("evidence_ids": []) are strictly for greeting, one clear ask (a 15-minute chat or advice), thanks, or sign-off, and must contain NO facts, numbers (other than "15-minute chat"), or proper nouns besides Founder, Startup, and Sender.`,
-    "5. Use ONLY entities and numbers verbatim from the cited evidence items. Invent nothing.",
-    '6. NO flattery or superlatives (never use "amazing", "leading", "world-class", "revolutionary", "incredible", "love what you do").',
-    "7. NO claim that the sender knows the founder, has met them, or shares mutual connections.",
-    "8. Use clean readable prose in sentences, and sign off with Sender's name.",
+    "3. Put ONLY ONE short sentence per element inside sentences[] (4 to 6 elements total: greeting, 1-3 claim sentences, 15-minute chat ask, sign-off).",
+    '4. Every sentence stating a fact MUST have "kind": "claim" and copy exact full IDs from above into "evidence_ids" (e.g. "s:32:sector", "u:260", "f:2:education:0").',
+    `5. "neutral" sentences ("evidence_ids": []) are strictly for greeting, one clear ask (a 15-minute chat or advice), thanks, or sign-off, and must contain NO facts, numbers (except "15-minute chat"), or proper nouns besides Founder, Startup, and Sender.`,
+    "6. Use ONLY entities and numbers verbatim from the cited evidence items. Invent nothing.",
+    '7. NO flattery or superlatives (never use "amazing", "leading", "world-class", "revolutionary", "incredible", "love what you do").',
+    "8. NO claim that Sender knows Founder, has met them, or shares mutual connections.",
+    `9. End with a sign-off containing "${userName}".`,
     correctionSection,
   ]
     .filter((line) => line !== undefined)

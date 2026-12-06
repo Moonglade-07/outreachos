@@ -93,6 +93,26 @@ const COMMON_CAPITALIZED_WORDS = new Set([
   "when",
   "while",
   "where",
+  "who",
+  "whom",
+  "whose",
+  "why",
+  "how",
+  "what",
+  "which",
+  "does",
+  "do",
+  "did",
+  "are",
+  "is",
+  "was",
+  "were",
+  "have",
+  "has",
+  "had",
+  "would",
+  "could",
+  "should",
   "if",
   "because",
   "although",
@@ -103,8 +123,12 @@ const COMMON_CAPITALIZED_WORDS = new Set([
   "meanwhile",
   "here",
   "there",
-  "both",
+  "more",
+  "less",
+  "all",
+  "any",
   "each",
+  "both",
   "every",
   "some",
   "many",
@@ -197,6 +221,35 @@ const COMMON_CAPITALIZED_WORDS = new Set([
   "not",
   "one",
   "two",
+]);
+
+const SUBJECT_TITLECASE_STOPWORDS = new Set([
+  "learning",
+  "more",
+  "about",
+  "regarding",
+  "solutions",
+  "solution",
+  "opportunities",
+  "opportunity",
+  "discuss",
+  "discussing",
+  "exploring",
+  "interest",
+  "interested",
+  "looking",
+  "quick",
+  "brief",
+  "chat",
+  "question",
+  "note",
+  "connecting",
+  "internship",
+  "internships",
+  "advice",
+  "inquiry",
+  "collaborating",
+  "application",
 ]);
 
 const ENTITY_ALIAS_GROUPS: string[][] = [
@@ -306,7 +359,11 @@ function escapeRegExp(text: string): string {
 }
 
 function normalizePhrase(text: string): string {
-  return text.toLowerCase().replace(/\s+/g, " ").trim();
+  return text
+    .toLowerCase()
+    .replace(/\s*\/\s*/g, "/")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function phraseInTexts(needle: string, allowedTexts: string[]): boolean {
@@ -321,7 +378,7 @@ function phraseInTexts(needle: string, allowedTexts: string[]): boolean {
   }
 
   for (const rawHay of allowedTexts) {
-    const lowerHay = rawHay.toLowerCase();
+    const lowerHay = rawHay.toLowerCase().replace(/\s*\/\s*/g, "/");
     for (const variant of Array.from(variants)) {
       const regex = new RegExp(
         `(?<![a-z0-9])${escapeRegExp(variant)}(?![a-z0-9])`,
@@ -483,6 +540,9 @@ export function extractCapitalizedEntities(
   const allowPhraseStart = options.allowSentenceInitialIfPhrase ?? true;
   const rawTokens = text.split(/\s+/).filter(Boolean);
   const words = rawTokens.map(cleanWordToken);
+  const breaksAfter = rawTokens.map((tok) =>
+    /(?:['’](?:s|ll|ve|re|d|m)|[.,!?;:)\]])$/i.test(tok)
+  );
   const entities: string[] = [];
 
   let i = 0;
@@ -503,6 +563,7 @@ export function extractCapitalizedEntities(
       allowPhraseStart &&
       isInitialCap &&
       !inStoplist &&
+      !breaksAfter[i] &&
       i + 1 < words.length &&
       CAPITALIZED_WORD_RE.test(words[i + 1]) &&
       !COMMON_CAPITALIZED_WORDS.has(words[i + 1].toLowerCase());
@@ -513,7 +574,7 @@ export function extractCapitalizedEntities(
     ) {
       const group: string[] = [word];
       let j = i + 1;
-      while (j < words.length) {
+      while (!breaksAfter[j - 1] && j < words.length) {
         const nextWord = words[j];
         if (
           nextWord &&
@@ -533,7 +594,6 @@ export function extractCapitalizedEntities(
       continue;
     }
 
-    // If word index > 0 and is a single capitalized token not caught (e.g., all caps covered)
     void isAllCapsOrTech;
     i++;
   }
@@ -565,6 +625,15 @@ function checkSentenceContent(
     allowSentenceInitialIfPhrase: !options.skipTitleCaseWords,
   });
   for (const entity of entities) {
+    if (
+      options.skipTitleCaseWords &&
+      entity
+        .split(/\s+/)
+        .every((part) => SUBJECT_TITLECASE_STOPWORDS.has(part.toLowerCase()))
+    ) {
+      continue;
+    }
+
     if (phraseInTexts(entity, allowedTexts)) {
       continue;
     }
@@ -576,6 +645,8 @@ function checkSentenceContent(
       parts.every(
         (part) =>
           COMMON_CAPITALIZED_WORDS.has(part.toLowerCase()) ||
+          (options.skipTitleCaseWords &&
+            SUBJECT_TITLECASE_STOPWORDS.has(part.toLowerCase())) ||
           phraseInTexts(part, allowedTexts)
       )
     ) {
@@ -667,15 +738,14 @@ export function checkDraft(
   }
 
   structured.forEach((sentence, index) => {
+    const subSentences = splitIntoSentences(sentence.text);
+    const segments = subSentences.length > 0 ? subSentences : [sentence.text];
+
     if (sentence.kind === "neutral") {
       // Rule d: neutral sentences may ONLY use allowedNames (no facts, numbers, or external entities)
-      checkSentenceContent(
-        sentence.text,
-        index,
-        cleanAllowedNames,
-        [],
-        flags
-      );
+      for (const segment of segments) {
+        checkSentenceContent(segment, index, cleanAllowedNames, [], flags);
+      }
       return;
     }
 
@@ -704,13 +774,15 @@ export function checkDraft(
 
     const citedTexts = citedItems.map((item) => item.text);
     const allowedTextsForClaim = [...citedTexts, ...cleanAllowedNames];
-    checkSentenceContent(
-      sentence.text,
-      index,
-      allowedTextsForClaim,
-      citedTexts,
-      flags
-    );
+    for (const segment of segments) {
+      checkSentenceContent(
+        segment,
+        index,
+        allowedTextsForClaim,
+        citedTexts,
+        flags
+      );
+    }
   });
 
   return {
