@@ -50,6 +50,19 @@ describe("canonicalizeInstitution", () => {
       "NIT Trichy"
     );
   });
+
+  it("preserves full institution names without truncating substrings like Mesra", () => {
+    const vocab = loadDbVocabulary();
+    const cv = `Education
+Birla Institute of Technology, Mesra
+B.Tech in Computer Science and Engineering | 2022 - 2026`;
+    const facts = extractFactsHeuristic(cv, vocab);
+    const education = facts
+      .filter((f) => f.type === "education")
+      .map((f) => f.value);
+    assert.ok(education.includes("Birla Institute of Technology, Mesra"));
+    assert.ok(!education.some((e) => e.includes("sra") && !e.includes("Mesra")));
+  });
 });
 
 describe("filterVerifiedFacts anti-hallucination check", () => {

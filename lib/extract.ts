@@ -1189,7 +1189,7 @@ function detectInlineSection(line: string): { section: Exclude<CvSection, "none"
 }
 
 const DEGREE_LINE_REGEX =
-  /\b(?:B\.?\s*Tech|B\.?\s*E\.?|B\.?\s*Sc\.?|B\.?\s*A\.?|B\.?\s*Com\.?|B\.?\s*Des\.?|M\.?\s*Tech|M\.?\s*E\.?|M\.?\s*S\.?|M\.?\s*Sc\.?|M\.?\s*B\.?\s*A\.?|Ph\.?\s*D\.?|Bachelor(?:\s+of\s+[A-Za-z &]+)?|Master(?:\s+of\s+[A-Za-z &]+)?|Dual\s+Degree|Integrated\s+M\.?\s*Sc\.?)(?:\s*\([^)]+\))?(?:\s+(?:in|of)\s+[A-Za-z &-]+|\s+[A-Z][A-Za-z &-]+)?/i;
+  /\b(?:B\.?\s*Tech|M\.?\s*Tech|B\.?\s*Sc\.?|M\.?\s*Sc\.?|B\.?\s*Com\.?|B\.?\s*Des\.?|M\.?\s*B\.?\s*A\.?|MBA|Ph\.?\s*D\.?|B\.\s*E\.?|M\.\s*E\.?|B\.\s*A\.?|M\.\s*S\.?|Bachelor(?:\s+of\s+[A-Za-z &]+)?|Master(?:'?s)?(?:\s+(?:of|in)\s+[A-Za-z &]+)?|Dual\s+Degree|Integrated\s+M\.?\s*Sc\.?)(?=$|[\s,)|;:-])(?:\s*\([^)]+\))?(?:\s+(?:in|of)\s+[A-Za-z &-]+|\s+[A-Z][A-Za-z &-]+)?/i;
 
 const INSTITUTION_KEYWORD_REGEX =
   /\b(?:university|institute|college|school|academy|iit|nit|iiit|bits|iim|dtu|nsut|nsit)\b/i;
