@@ -8,7 +8,7 @@ import { db, sqlite } from "../db/index.ts";
 import { drafts, founders } from "../db/schema.ts";
 import { checkDraft } from "../lib/claim-guard.ts";
 import { buildTemplateDraft } from "../lib/draft.ts";
-import { DRAFT_TONES, type EvidenceRef, type StructuredDraft } from "../lib/draft-types.ts";
+import { formatDraftBody, DRAFT_TONES, type EvidenceRef, type StructuredDraft } from "../lib/draft-types.ts";
 import { buildEvidence } from "../lib/evidence.ts";
 import { SendError, sendTestDraft } from "../lib/send.ts";
 import { seedDemoUser } from "../scripts/seed-demo-user.ts";
@@ -185,30 +185,174 @@ describe("checkDraft claim guard", () => {
       )
     );
   });
+
+  it("(a) flags 'I worked at Google' on Karan Vaidya's profile where Google exists only in founder evidence", () => {
+    const demo = seedDemoUser();
+    const karan = db
+      .select({ id: founders.id, name: founders.name })
+      .from(founders)
+      .where(eq(founders.name, "Karan Vaidya"))
+      .limit(1)
+      .all()[0];
+    assert.ok(karan, "Expected Karan Vaidya in DB");
+
+    const ctx = buildEvidence(demo.user.id, karan.id);
+    const body = [
+      "Hi Karan,",
+      "",
+      "I worked at Google.",
+      "",
+      "Thanks,\nDemo Student",
+    ].join("\n");
+
+    const result = checkDraft(body, ctx.items, ctx.allowedNames, {
+      founderName: ctx.founder.name,
+      userName: ctx.user.name,
+      startupName: ctx.startup.name,
+    });
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.flags.some(
+        (f) =>
+          f.type === "claim attributed to wrong person" &&
+          f.detail.includes("Google")
+      ),
+      `Expected claim attribution flag for Google, got: ${JSON.stringify(result.flags)}`
+    );
+  });
+
+  it("(b) flags 'Hi Demo Student' greeting that addresses the sender instead of founder", () => {
+    const draft: StructuredDraft = {
+      subject: "Quick note about Composio",
+      sentences: [
+        { text: "Hi Demo Student,", kind: "neutral", evidence_ids: [] },
+        { text: "I study at IIT Bombay.", kind: "claim", evidence_ids: ["u:1"] },
+      ],
+    };
+
+    const result = checkDraft(draft, SAMPLE_EVIDENCE, ALLOWED_NAMES, {
+      founderName: "Karan Vaidya",
+      userName: "Demo Student",
+      startupName: "Composio",
+    });
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.flags.some(
+        (f) =>
+          f.sentence_index === 0 &&
+          f.type === "greeting does not address the founder"
+      )
+    );
+  });
+
+  it("(c) flags 'Scapia has a strong background in fintech from Flipkart' citing a shared Flipkart pair", () => {
+    const scapiaEvidence: EvidenceRef[] = [
+      { id: "u:1", side: "user", kind: "company", text: "Flipkart" },
+      { id: "u:2", side: "user", kind: "interest", text: "fintech" },
+      { id: "f:58:past_company:0", side: "founder", kind: "past_company", text: "Flipkart" },
+      { id: "s:32:sector", side: "startup", kind: "sector", text: "Fintech / Travel" },
+    ];
+    const draft: StructuredDraft = {
+      subject: "Quick note about Scapia",
+      sentences: [
+        { text: "Hi Anil,", kind: "neutral", evidence_ids: [] },
+        {
+          text: "Scapia has a strong background in fintech from Flipkart.",
+          kind: "claim",
+          evidence_ids: ["u:1", "f:58:past_company:0", "u:2", "s:32:sector"],
+        },
+      ],
+    };
+
+    const result = checkDraft(
+      draft,
+      scapiaEvidence,
+      ["Demo Student", "Anil Goteti", "Anil", "Scapia"],
+      {
+        founderName: "Anil Goteti",
+        userName: "Demo Student",
+        startupName: "Scapia",
+      }
+    );
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.flags.some(
+        (f) =>
+          f.sentence_index === 1 &&
+          f.type === "claim attributed to wrong person"
+      ),
+      `Expected shared-pair attribution flag, got: ${JSON.stringify(result.flags)}`
+    );
+  });
+
+  it("(d) allows a correct first-person sentence citing user evidence only", () => {
+    const draft: StructuredDraft = {
+      subject: "Quick note about Composio",
+      sentences: [
+        { text: "Hi Karan,", kind: "neutral", evidence_ids: [] },
+        {
+          text: "I am studying at IIT Bombay and work with Python.",
+          kind: "claim",
+          evidence_ids: ["u:1", "u:3"],
+        },
+        {
+          text: "Thanks,\nDemo Student",
+          kind: "neutral",
+          evidence_ids: [],
+        },
+      ],
+    };
+
+    const result = checkDraft(draft, SAMPLE_EVIDENCE, ALLOWED_NAMES, {
+      founderName: "Karan Vaidya",
+      userName: "Demo Student",
+      startupName: "Composio",
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.flags, []);
+  });
 });
 
 describe("template drafts against every founder", () => {
-  it("passes checkDraft with zero flags for demo user against every seeded founder and tone", () => {
+  it("(e) passes the hardened guard for demo user against every seeded founder and tone, and (f) omits false 'aligns' claims when noDirectOverlap", () => {
     const demo = seedDemoUser();
     const allFounders = db
       .select({ id: founders.id, name: founders.name })
       .from(founders)
       .all();
 
-    assert.ok(allFounders.length > 0, "Expected seeded founders in DB");
+    assert.equal(allFounders.length, 18, "Expected all 18 seeded founders in DB");
 
+    let lowOverlapCount = 0;
     for (const founder of allFounders) {
       const context = buildEvidence(demo.user.id, founder.id);
+      if (context.noDirectOverlap) {
+        lowOverlapCount += 1;
+      }
+
       for (const tone of DRAFT_TONES) {
         const draft = buildTemplateDraft(context, tone);
-        const check = checkDraft(draft, context.items, context.allowedNames);
+        const check = checkDraft(draft, context.items, context.allowedNames, {
+          founderName: context.founder.name,
+          userName: context.user.name,
+          startupName: context.startup.name,
+        });
         assert.equal(
           check.ok,
           true,
-          `Template failed guard for ${founder.name} (${tone}): ${JSON.stringify(check.flags)}`
+          `Template failed hardened guard for ${founder.name} (${tone}): ${JSON.stringify(check.flags)}`
         );
+
+        if (context.noDirectOverlap) {
+          const fullBody = formatDraftBody(draft.sentences);
+          assert.ok(
+            !/\baligns?\b/i.test(fullBody),
+            `No-overlap template for ${founder.name} (${tone}) must not claim alignment: ${fullBody}`
+          );
+        }
       }
     }
+    assert.ok(lowOverlapCount > 0, "Expected at least one no-direct-overlap founder");
   });
 });
 
