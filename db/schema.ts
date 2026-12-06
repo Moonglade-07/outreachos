@@ -47,6 +47,17 @@ export interface DraftEvidence {
   claim?: string;
 }
 
+export interface EmailBreakdown {
+  score: number;
+  pattern_prior: number;
+  mx: string;
+  smtp: string;
+  catch_all: boolean;
+  notes: string[];
+  pattern?: string;
+  mode?: "smtp_on" | "pattern_only";
+}
+
 export const users = sqliteTable("users", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),
@@ -113,6 +124,7 @@ export const founders = sqliteTable(
     email: text("email"),
     emailStatus: text("email_status").notNull().default("unverified"),
     emailConfidence: real("email_confidence"),
+    emailBreakdown: text("email_breakdown", { mode: "json" }).$type<EmailBreakdown | null>(),
     sourceUrl: text("source_url"),
   },
   (table) => [

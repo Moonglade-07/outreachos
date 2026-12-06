@@ -1,0 +1,1 @@
+ALTER TABLE `founders` ADD `email_breakdown` text;
