@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 import { sqlite } from "../db/index.ts";
+import { matchLabel } from "../lib/match-config.ts";
 import { scoreMatch, type MatchInputFact } from "../lib/match.ts";
 import {
   cosineSimilarity,
@@ -240,5 +241,20 @@ describe("similarity helpers", () => {
     assert.equal(simDisjoint, 0);
     assert.equal(Math.round(cosineSimilarity([1, 0], [1, 0]) * 100) / 100, 1);
     assert.equal(cosineSimilarity([1, 0], [0, 1]), 0);
+  });
+});
+
+describe("matchLabel thresholds", () => {
+  it("maps Strong >= 35, Good >= 20, Fair >= 8, and Low < 8", () => {
+    assert.equal(matchLabel(100), "Strong");
+    assert.equal(matchLabel(42), "Strong");
+    assert.equal(matchLabel(35), "Strong");
+    assert.equal(matchLabel(34), "Good");
+    assert.equal(matchLabel(20), "Good");
+    assert.equal(matchLabel(19), "Fair");
+    assert.equal(matchLabel(8), "Fair");
+    assert.equal(matchLabel(7), "Low");
+    assert.equal(matchLabel(0), "Low");
+    assert.equal(matchLabel(-5), "Low");
   });
 });

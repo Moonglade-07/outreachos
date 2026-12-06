@@ -13,11 +13,13 @@ export function ScoreRing({ score, size = 52 }: ScoreRingProps) {
   const offset = circumference - (clamped / 100) * circumference;
 
   const ringColor =
-    clamped >= 50
+    clamped >= 35
       ? "text-emerald-600"
-      : clamped >= 25
+      : clamped >= 20
         ? "text-primary"
-        : "text-muted-foreground";
+        : clamped >= 8
+          ? "text-amber-600"
+          : "text-muted-foreground";
 
   return (
     <div

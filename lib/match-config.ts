@@ -53,3 +53,25 @@ export const MAX_RAW_MATCH_SCORE =
  */
 export const MATCH_SCORE_MIN = 0;
 export const MATCH_SCORE_MAX = 100;
+
+export type MatchStrengthLabel = "Strong" | "Good" | "Fair" | "Low";
+
+/**
+ * Score thresholds mapping normalized 0-100 scores to human-readable match strength labels.
+ */
+export const MATCH_LABELS = [
+  { minScore: 35, label: "Strong" },
+  { minScore: 20, label: "Good" },
+  { minScore: 8, label: "Fair" },
+  { minScore: 0, label: "Low" },
+] as const;
+
+export function matchLabel(score: number): MatchStrengthLabel {
+  const normalized = Math.max(0, Math.min(100, Math.round(score)));
+  for (const tier of MATCH_LABELS) {
+    if (normalized >= tier.minScore) {
+      return tier.label;
+    }
+  }
+  return "Low";
+}

@@ -13,6 +13,7 @@ import {
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { matchLabel } from "@/lib/match-config";
 import {
   Card,
   CardContent,
@@ -368,7 +369,12 @@ export function PeopleClient({ initialData }: PeopleClientProps) {
                       </div>
                     </div>
 
-                    <ScoreRing score={person.score} />
+                    <div className="flex shrink-0 flex-col items-center gap-1">
+                      <ScoreRing score={person.score} />
+                      <span className="text-[11px] font-medium text-muted-foreground">
+                        {matchLabel(person.score)}
+                      </span>
+                    </div>
                   </div>
                 </CardHeader>
 

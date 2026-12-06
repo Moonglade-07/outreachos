@@ -3,8 +3,10 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { HelpCircle, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { MatchBreakdown, MatchReason } from "@/db/schema";
+import { matchLabel } from "@/lib/match-config";
 
 interface WhyMatchPopoverProps {
   founderName: string;
@@ -206,13 +208,20 @@ export function WhyMatchPopover({
       ]
     : [];
 
+  const label = matchLabel(score);
+
   const dialogBody = (
     <>
       <div className="mb-2.5 flex items-start justify-between gap-2 border-b border-border pb-2">
         <div>
-          <p className="font-semibold text-popover-foreground">
-            Score breakdown ({score}/100)
-          </p>
+          <div className="flex items-center gap-2">
+            <p className="font-semibold text-popover-foreground">
+              Score breakdown ({score}/100)
+            </p>
+            <Badge variant="secondary" className="text-[10px]">
+              {label}
+            </Badge>
+          </div>
           {breakdown && (
             <p className="text-[11px] text-muted-foreground">
               Raw {breakdown.raw_score} / 115 · Mode:{" "}
