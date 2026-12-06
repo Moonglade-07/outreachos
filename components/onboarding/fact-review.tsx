@@ -1,0 +1,345 @@
+"use client";
+
+import * as React from "react";
+import { Check, CheckCircle2, Pencil, Plus, X } from "lucide-react";
+import Link from "next/link";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { FACT_TYPES, type FactType } from "@/db/schema";
+import type { ExtractedFact } from "@/lib/extract";
+
+interface FactReviewProps {
+  facts: ExtractedFact[];
+  onFactsChange: (nextFacts: ExtractedFact[]) => void;
+  onSaved?: (savedCount: number) => void;
+}
+
+const GROUP_META: Record<
+  FactType,
+  { label: string; placeholder: string }
+> = {
+  education: {
+    label: "Education",
+    placeholder: "Add college or degree (e.g. IIT Bombay)",
+  },
+  company: {
+    label: "Past Companies",
+    placeholder: "Add internship or company (e.g. Flipkart)",
+  },
+  skill: {
+    label: "Skills",
+    placeholder: "Add skill (e.g. Python, TypeScript)",
+  },
+  interest: {
+    label: "Interests & Goals",
+    placeholder: "Add domain interest (e.g. voice AI, fintech)",
+  },
+  project: {
+    label: "Projects",
+    placeholder: "Add project you built",
+  },
+};
+
+export function FactReview({
+  facts,
+  onFactsChange,
+  onSaved,
+}: FactReviewProps) {
+  const [editingIndex, setEditingIndex] = React.useState<number | null>(null);
+  const [editingValue, setEditingValue] = React.useState("");
+  const [newValues, setNewValues] = React.useState<Record<FactType, string>>({
+    education: "",
+    company: "",
+    skill: "",
+    interest: "",
+    project: "",
+  });
+  const [hoveredSource, setHoveredSource] = React.useState<string | null>(null);
+  const [isSaving, setIsSaving] = React.useState(false);
+  const [saveError, setSaveError] = React.useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = React.useState<string | null>(null);
+
+  function handleRemove(targetIndex: number) {
+    setSavedNotice(null);
+    if (editingIndex === targetIndex) {
+      setEditingIndex(null);
+      setEditingValue("");
+    }
+    onFactsChange(facts.filter((_, idx) => idx !== targetIndex));
+  }
+
+  function startEdit(targetIndex: number, currentValue: string) {
+    setSavedNotice(null);
+    setEditingIndex(targetIndex);
+    setEditingValue(currentValue);
+  }
+
+  function commitEdit(targetIndex: number) {
+    const trimmed = editingValue.trim();
+    if (!trimmed) {
+      handleRemove(targetIndex);
+      return;
+    }
+
+    onFactsChange(
+      facts.map((fact, idx) =>
+        idx === targetIndex ? { ...fact, value: trimmed } : fact
+      )
+    );
+    setEditingIndex(null);
+    setEditingValue("");
+    setSavedNotice(null);
+  }
+
+  function handleAdd(type: FactType) {
+    const raw = newValues[type].trim();
+    if (!raw) return;
+
+    const duplicate = facts.some(
+      (f) => f.type === type && f.value.toLowerCase() === raw.toLowerCase()
+    );
+    if (duplicate) {
+      setNewValues((prev) => ({ ...prev, [type]: "" }));
+      return;
+    }
+
+    onFactsChange([
+      ...facts,
+      {
+        type,
+        value: raw,
+        source_snippet: `Added manually: ${raw}`,
+      },
+    ]);
+    setNewValues((prev) => ({ ...prev, [type]: "" }));
+    setSavedNotice(null);
+  }
+
+  async function handleConfirmSave() {
+    setSaveError(null);
+    setSavedNotice(null);
+    setIsSaving(true);
+
+    try {
+      const response = await fetch("/api/facts", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ facts }),
+      });
+
+      const data = (await response.json()) as {
+        savedCount?: number;
+        facts?: ExtractedFact[];
+        error?: string;
+      };
+
+      if (!response.ok) {
+        setSaveError(data.error ?? "Failed to save your facts.");
+        return;
+      }
+
+      if (data.facts) {
+        onFactsChange(data.facts);
+      }
+
+      const count = data.savedCount ?? facts.length;
+      setSavedNotice(
+        `Saved ${count} verified fact${count === 1 ? "" : "s"} to your profile.`
+      );
+      onSaved?.(count);
+    } catch {
+      setSaveError("Network error while saving facts. Please try again.");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <CardTitle>Step 2: Review your extracted facts</CardTitle>
+            <CardDescription>
+              Edit, remove, or add chips below. Hover any fact chip to inspect
+              its verbatim source snippet.
+            </CardDescription>
+          </div>
+          <Button
+            type="button"
+            onClick={() => void handleConfirmSave()}
+            disabled={isSaving || facts.length === 0}
+          >
+            <Check className="h-4 w-4" />
+            {isSaving ? "Saving..." : "Looks good"}
+          </Button>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        {facts.length === 0 ? (
+          <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+            No facts yet. Upload your PDF resume or fill the form above — or add
+            facts manually in any group below.
+          </div>
+        ) : null}
+
+        <div className="space-y-4">
+          {FACT_TYPES.map((type) => {
+            const indexedItems = facts
+              .map((fact, index) => ({ fact, index }))
+              .filter((item) => item.fact.type === type);
+            const meta = GROUP_META[type];
+
+            return (
+              <div key={type} className="space-y-2 rounded-lg border p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    {meta.label}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {indexedItems.length}
+                  </span>
+                </div>
+
+                {indexedItems.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {indexedItems.map(({ fact, index }) =>
+                      editingIndex === index ? (
+                        <form
+                          key={`${fact.type}-${index}`}
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            commitEdit(index);
+                          }}
+                          className="flex items-center gap-1.5"
+                        >
+                          <Input
+                            value={editingValue}
+                            onChange={(e) => setEditingValue(e.target.value)}
+                            className="h-7 w-52 text-xs"
+                            autoFocus
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") {
+                                setEditingIndex(null);
+                                setEditingValue("");
+                              }
+                            }}
+                          />
+                          <Button type="submit" size="sm" className="h-7 px-2">
+                            Save
+                          </Button>
+                        </form>
+                      ) : (
+                        <Badge
+                          key={`${fact.type}-${fact.value}-${index}`}
+                          variant="secondary"
+                          title={`Source: "${fact.source_snippet}"`}
+                          onMouseEnter={() =>
+                            setHoveredSource(fact.source_snippet)
+                          }
+                          onMouseLeave={() => setHoveredSource(null)}
+                          className="group inline-flex items-center gap-1.5 py-1 pl-2.5 pr-1.5 text-xs font-normal"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => startEdit(index, fact.value)}
+                            className="inline-flex items-center gap-1 text-left hover:underline"
+                            aria-label={`Edit ${fact.value}`}
+                          >
+                            <span>{fact.value}</span>
+                            <Pencil className="h-3 w-3 opacity-50 group-hover:opacity-100" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRemove(index)}
+                            className="rounded-sm p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                            aria-label={`Remove ${fact.value}`}
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </Badge>
+                      )
+                    )}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleAdd(type);
+                  }}
+                  className="flex gap-2 pt-1"
+                >
+                  <Input
+                    value={newValues[type]}
+                    onChange={(e) =>
+                      setNewValues((prev) => ({
+                        ...prev,
+                        [type]: e.target.value,
+                      }))
+                    }
+                    placeholder={meta.placeholder}
+                    className="h-8 text-xs"
+                    aria-label={meta.placeholder}
+                  />
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 shrink-0"
+                    disabled={!newValues[type].trim()}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add
+                  </Button>
+                </form>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="min-h-[20px] text-xs text-muted-foreground">
+          {hoveredSource ? (
+            <span>
+              Source snippet:{" "}
+              <span className="font-mono text-foreground">
+                &ldquo;{hoveredSource}&rdquo;
+              </span>
+            </span>
+          ) : (
+            <span>Tip: Hover any fact chip to inspect its source snippet.</span>
+          )}
+        </div>
+
+        {saveError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+          >
+            {saveError}
+          </div>
+        )}
+
+        {savedNotice && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-accent/50 p-3.5 text-sm">
+            <div className="flex items-center gap-2 font-medium">
+              <CheckCircle2 className="h-4 w-4 text-primary" />
+              <span>{savedNotice}</span>
+            </div>
+            <Button variant="outline" size="sm" asChild>
+              <Link href="/">Return to dashboard</Link>
+            </Button>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

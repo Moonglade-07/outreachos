@@ -22,8 +22,8 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { FactReview } from "@/components/onboarding/fact-review";
 import type { ExtractedFact } from "@/lib/extract";
-import type { FactType } from "@/db/schema";
 
 const MAX_PDF_BYTES = 5 * 1024 * 1024;
 
@@ -31,14 +31,6 @@ export interface OnboardingClientProps {
   hasSession: boolean;
   initialFacts: ExtractedFact[];
 }
-
-const FACT_TYPE_LABELS: Record<FactType, string> = {
-  education: "Education",
-  company: "Past Companies",
-  skill: "Skills",
-  interest: "Interests & Goals",
-  project: "Projects",
-};
 
 interface FormValues {
   education: string;
@@ -211,8 +203,6 @@ export function OnboardingClient({
   function updateField<K extends keyof FormValues>(key: K, value: string) {
     setFormValues((prev) => ({ ...prev, [key]: value }));
   }
-
-  const groupedPreview = FACT_TYPE_LABELS;
 
   return (
     <div className="space-y-6">
@@ -469,40 +459,16 @@ export function OnboardingClient({
         </CardContent>
       </Card>
 
-      {!isProcessing && facts.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Extracted Facts Preview ({facts.length})</CardTitle>
-            <CardDescription>
-              Hover any badge to inspect the exact source snippet from your CV
-              or answers.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {(Object.keys(groupedPreview) as FactType[]).map((factType) => {
-              const items = facts.filter((f) => f.type === factType);
-              if (items.length === 0) return null;
-              return (
-                <div key={factType} className="space-y-1.5">
-                  <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                    {groupedPreview[factType]}
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {items.map((fact, idx) => (
-                      <Badge
-                        key={`${fact.type}-${fact.value}-${idx}`}
-                        variant="secondary"
-                        title={`Source: "${fact.source_snippet}"`}
-                      >
-                        {fact.value}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </CardContent>
-        </Card>
+      {!isProcessing && (
+        <FactReview
+          facts={facts}
+          onFactsChange={setFacts}
+          onSaved={(count) =>
+            setStatusMessage(
+              `Profile updated with ${count} verified fact${count === 1 ? "" : "s"}.`
+            )
+          }
+        />
       )}
     </div>
   );
