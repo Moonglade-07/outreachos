@@ -195,6 +195,28 @@ export const matches = sqliteTable(
   ]
 );
 
+export const savedFounders = sqliteTable(
+  "saved_founders",
+  {
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    founderId: integer("founder_id")
+      .notNull()
+      .references(() => founders.id, { onDelete: "cascade" }),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`CURRENT_TIMESTAMP`),
+  },
+  (table) => [
+    index("saved_founders_user_id_idx").on(table.userId),
+    uniqueIndex("saved_founders_user_id_founder_id_unique").on(
+      table.userId,
+      table.founderId
+    ),
+  ]
+);
+
 export const drafts = sqliteTable(
   "drafts",
   {
