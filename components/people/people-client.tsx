@@ -25,10 +25,20 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ScoreRing } from "@/components/people/score-ring";
 import { WhyMatchPopover } from "@/components/people/why-match-popover";
+import { formatEmailBadge, getInitials } from "@/lib/email-display";
 import type { PeoplePageResponse } from "@/lib/people";
+
+export interface PeopleInitialFilters {
+  q?: string;
+  sector?: string;
+  city?: string;
+  stage?: string;
+  page?: number;
+}
 
 interface PeopleClientProps {
   initialData: PeoplePageResponse;
+  initialFilters?: PeopleInitialFilters;
 }
 
 const DEFAULT_PAGE_SIZE = 12;
@@ -41,47 +51,56 @@ async function fetchPeople(url: string): Promise<PeoplePageResponse> {
   return (await response.json()) as PeoplePageResponse;
 }
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
+export function PeopleClient({
+  initialData,
+  initialFilters,
+}: PeopleClientProps) {
+  const initialQ = initialFilters?.q?.trim() ?? "";
+  const initialSector = initialFilters?.sector?.trim() || "all";
+  const initialCity = initialFilters?.city?.trim() || "all";
+  const initialStage = initialFilters?.stage?.trim() || "all";
+  const initialPage = initialFilters?.page ?? 1;
 
-function formatEmailBadge(emailStatus: string): {
-  label: string;
-  variant: "default" | "secondary" | "outline";
-} {
-  if (emailStatus === "verified") {
-    return { label: "Verified", variant: "default" };
-  }
-  if (emailStatus === "pattern_guess") {
-    return { label: "Pattern guess (unverified)", variant: "secondary" };
-  }
-  if (emailStatus === "catch_all") {
-    return { label: "Catch-all domain (unverified)", variant: "outline" };
-  }
-  if (emailStatus === "invalid_domain" || emailStatus === "rejected") {
-    return { label: "Unreachable", variant: "outline" };
-  }
-  return { label: "Unverified", variant: "outline" };
-}
+  const [searchInput, setSearchInput] = React.useState(initialQ);
+  const [debouncedQ, setDebouncedQ] = React.useState(initialQ);
+  const [sector, setSector] = React.useState(initialSector);
+  const [city, setCity] = React.useState(initialCity);
+  const [stage, setStage] = React.useState(initialStage);
+  const [page, setPage] = React.useState(initialPage);
 
-export function PeopleClient({ initialData }: PeopleClientProps) {
-  const [searchInput, setSearchInput] = React.useState("");
-  const [debouncedQ, setDebouncedQ] = React.useState("");
-  const [sector, setSector] = React.useState("all");
-  const [city, setCity] = React.useState("all");
-  const [stage, setStage] = React.useState("all");
-  const [page, setPage] = React.useState(1);
+  const prevSearchRef = React.useRef(initialQ);
 
   React.useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === prevSearchRef.current) return;
     const timer = setTimeout(() => {
-      setDebouncedQ(searchInput.trim());
+      prevSearchRef.current = trimmed;
+      setDebouncedQ(trimmed);
       setPage(1);
     }, 300);
     return () => clearTimeout(timer);
   }, [searchInput]);
+
+  const filterQueryString = React.useMemo(() => {
+    const params = new URLSearchParams();
+    if (debouncedQ) params.set("q", debouncedQ);
+    if (sector !== "all") params.set("sector", sector);
+    if (city !== "all") params.set("city", city);
+    if (stage !== "all") params.set("stage", stage);
+    if (page > 1) params.set("page", String(page));
+    return params.toString();
+  }, [debouncedQ, sector, city, stage, page]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const targetUrl = filterQueryString
+      ? `/people?${filterQueryString}`
+      : "/people";
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (currentUrl !== targetUrl) {
+      window.history.replaceState(null, "", targetUrl);
+    }
+  }, [filterQueryString]);
 
   const queryUrl = React.useMemo(() => {
     const params = new URLSearchParams();
@@ -94,14 +113,18 @@ export function PeopleClient({ initialData }: PeopleClientProps) {
     return `/api/people?${params.toString()}`;
   }, [debouncedQ, sector, city, stage, page]);
 
-  const isDefaultQuery =
-    !debouncedQ && sector === "all" && city === "all" && stage === "all" && page === 1;
+  const matchesInitialQuery =
+    debouncedQ === initialQ &&
+    sector === initialSector &&
+    city === initialCity &&
+    stage === initialStage &&
+    page === initialPage;
 
   const { data, error, isLoading, mutate } = useSWR<PeoplePageResponse>(
     queryUrl,
     fetchPeople,
     {
-      fallbackData: isDefaultQuery ? initialData : undefined,
+      fallbackData: matchesInitialQuery ? initialData : undefined,
       dedupingInterval: 2000,
       revalidateOnFocus: false,
     }
@@ -115,6 +138,7 @@ export function PeopleClient({ initialData }: PeopleClientProps) {
     stage !== "all";
 
   function clearAllFilters() {
+    prevSearchRef.current = "";
     setSearchInput("");
     setDebouncedQ("");
     setSector("all");
@@ -341,7 +365,16 @@ export function PeopleClient({ initialData }: PeopleClientProps) {
                       </div>
                       <div className="space-y-1">
                         <CardTitle className="text-base">
-                          {person.name}
+                          <Link
+                            href={
+                              filterQueryString
+                                ? `/people/${person.founderId}?${filterQueryString}`
+                                : `/people/${person.founderId}`
+                            }
+                            className="hover:text-primary hover:underline"
+                          >
+                            {person.name}
+                          </Link>
                         </CardTitle>
                         <CardDescription>
                           {person.role ? `${person.role} · ` : ""}
@@ -400,12 +433,25 @@ export function PeopleClient({ initialData }: PeopleClientProps) {
                     <Badge variant={emailBadge.variant} className="text-[11px]">
                       {emailBadge.label}
                     </Badge>
-                    <WhyMatchPopover
-                      founderName={person.name}
-                      score={person.score}
-                      reasons={person.reasons}
-                      breakdown={person.breakdown}
-                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <WhyMatchPopover
+                        founderName={person.name}
+                        score={person.score}
+                        reasons={person.reasons}
+                        breakdown={person.breakdown}
+                      />
+                      <Button variant="ghost" size="sm" asChild>
+                        <Link
+                          href={
+                            filterQueryString
+                              ? `/people/${person.founderId}?${filterQueryString}`
+                              : `/people/${person.founderId}`
+                          }
+                        >
+                          View profile
+                        </Link>
+                      </Button>
+                    </div>
                   </div>
                 </CardContent>
               </Card>

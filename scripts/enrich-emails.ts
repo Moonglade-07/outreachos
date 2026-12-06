@@ -7,6 +7,7 @@ import { runMigrations } from "../db/migrate.ts";
 import { founders, startups, type EmailBreakdown } from "../db/schema.ts";
 import { VERIFIER_URL } from "../lib/config.ts";
 import { normaliseDomain, parseCsv } from "../lib/csv.ts";
+import { maskEmail } from "../lib/email-display.ts";
 import { fetchWithTimeout } from "../lib/http.ts";
 
 const VERIFIER_FIND_TIMEOUT_MS = 10_000;
@@ -179,16 +180,7 @@ export function mapVerifierOutcome(
   };
 }
 
-export function maskEmail(email: string): string {
-  const trimmed = email.trim();
-  const atIndex = trimmed.indexOf("@");
-  if (atIndex <= 0) {
-    return trimmed;
-  }
-  const local = trimmed.slice(0, atIndex);
-  const domain = trimmed.slice(atIndex + 1);
-  return `${local[0]}***@${domain}`;
-}
+export { maskEmail };
 
 function csvEscape(value: string): string {
   if (value.includes(",") || value.includes('"') || value.includes("\n")) {

@@ -30,5 +30,8 @@ export const VERIFIER_URL =
 export const TEST_RECIPIENT =
   process.env.TEST_RECIPIENT?.trim() || "";
 
+export const SHOW_EMAILS =
+  process.env.SHOW_EMAILS?.trim().toLowerCase() === "true";
+
 export const SQLITE_DB_PATH =
   process.env.SQLITE_DB_PATH?.trim() || "outreachos.db";
