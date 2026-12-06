@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { FACT_TYPES, facts, users } from "@/db/schema";
 import { deduplicateFacts, type ExtractedFact } from "@/lib/extract";
+import { rankFounders } from "@/lib/match-service";
 import { getOrCreateUser, getSessionUser } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -102,8 +103,11 @@ export async function PUT(request: Request) {
       .all();
   });
 
+  const ranked = await rankFounders(user.id);
+
   return NextResponse.json({
     savedCount: savedRows.length,
+    rankedCount: ranked.length,
     facts: savedRows.map((row) => ({
       id: row.id,
       type: row.type,

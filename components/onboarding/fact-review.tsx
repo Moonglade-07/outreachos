@@ -431,9 +431,14 @@ export function FactReview({
               <CheckCircle2 className="h-4 w-4 text-primary" />
               <span>{savedNotice}</span>
             </div>
-            <Button variant="outline" size="sm" asChild>
-              <Link href="/">Return to dashboard</Link>
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" asChild>
+                <Link href="/people">View ranked founders</Link>
+              </Button>
+              <Button variant="outline" size="sm" asChild>
+                <Link href="/">Return to dashboard</Link>
+              </Button>
+            </div>
           </div>
         )}
       </CardContent>

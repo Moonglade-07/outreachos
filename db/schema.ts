@@ -52,6 +52,20 @@ export interface MatchReason {
   weight: number;
 }
 
+export interface MatchBreakdown {
+  same_college: number;
+  same_past_company: number;
+  skill_overlap: number;
+  interest_overlap: number;
+  same_city: number;
+  sector_match: number;
+  semantic_similarity: number;
+  semantic_raw: number;
+  similarity_mode: "semantic" | "lexical";
+  raw_score: number;
+  normalized_score: number;
+}
+
 export interface DraftEvidence {
   sentenceIndex: number;
   factId: number;
@@ -173,6 +187,7 @@ export const matches = sqliteTable(
       .$type<MatchReason[]>()
       .notNull()
       .default(sql`'[]'`),
+    breakdown: text("breakdown", { mode: "json" }).$type<MatchBreakdown | null>(),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.founderId] }),
