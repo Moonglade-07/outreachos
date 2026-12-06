@@ -6,6 +6,7 @@ import {
   real,
   sqliteTable,
   text,
+  uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
 export const FACT_TYPES = [
@@ -76,9 +77,11 @@ export const startups = sqliteTable("startups", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),
   website: text("website"),
+  domain: text("domain").notNull().unique(),
   sector: text("sector"),
   stage: text("stage"),
   city: text("city"),
+  teamSize: text("team_size"),
   whyGood: text("why_good"),
   sourceUrl: text("source_url"),
 });
@@ -115,6 +118,10 @@ export const founders = sqliteTable(
   (table) => [
     index("founders_startup_id_idx").on(table.startupId),
     index("founders_email_status_idx").on(table.emailStatus),
+    uniqueIndex("founders_startup_id_name_unique").on(
+      table.startupId,
+      table.name
+    ),
   ]
 );
 
