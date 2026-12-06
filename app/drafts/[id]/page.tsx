@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/card";
 import { db } from "@/db";
 import { drafts, founders, startups, type DraftStoredPayload } from "@/db/schema";
+import { TEST_RECIPIENT } from "@/lib/config";
 import { buildEvidence } from "@/lib/evidence";
 import { getSessionUser } from "@/lib/session";
 
@@ -133,8 +134,13 @@ export default async function DraftPage({ params }: DraftPageProps) {
       sentences: payload.sentences,
       evidenceUsed: payload.evidenceUsed,
       flags: payload.flags,
+      status: latestDraftRow.status,
     };
   }
+
+  const testRecipientConfigured = Boolean(
+    process.env.TEST_RECIPIENT?.trim() || TEST_RECIPIENT
+  );
 
   return (
     <main className="mx-auto flex min-h-screen max-w-6xl flex-col gap-6 px-6 py-10">
@@ -174,6 +180,7 @@ export default async function DraftPage({ params }: DraftPageProps) {
         allEvidence={evidenceContext.items}
         baseAllowedNames={evidenceContext.allowedNames}
         noDirectOverlap={evidenceContext.noDirectOverlap}
+        testRecipientConfigured={testRecipientConfigured}
       />
     </main>
   );

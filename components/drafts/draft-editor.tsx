@@ -5,7 +5,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   Loader2,
+  MailCheck,
   RefreshCw,
+  Send,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -45,6 +47,7 @@ export interface InitialDraftData {
   sentences: DraftSentence[];
   evidenceUsed: EvidenceRef[];
   flags: ClaimFlag[];
+  status?: string;
 }
 
 interface DraftEditorClientProps {
@@ -56,6 +59,7 @@ interface DraftEditorClientProps {
   allEvidence: EvidenceRef[];
   baseAllowedNames: string[];
   noDirectOverlap: boolean;
+  testRecipientConfigured: boolean;
 }
 
 function buildClientAllowedNames(
@@ -129,6 +133,7 @@ export function DraftEditorClient({
   allEvidence,
   baseAllowedNames,
   noDirectOverlap,
+  testRecipientConfigured,
 }: DraftEditorClientProps) {
   const [tone, setTone] = React.useState<DraftTone>(
     initialDraft?.tone ?? "casual"
@@ -171,6 +176,18 @@ export function DraftEditorClient({
 
   const [highlightedSentenceIndex, setHighlightedSentenceIndex] =
     React.useState<number | null>(null);
+  const [sendAnyway, setSendAnyway] = React.useState(false);
+  const [isSending, setIsSending] = React.useState(false);
+  const [sendError, setSendError] = React.useState<string | null>(null);
+  const [sendResult, setSendResult] = React.useState<{
+    mode: string;
+    recipient: string;
+    prefixedSubject: string;
+    outboxPath: string | null;
+  } | null>(null);
+  const [draftStatus, setDraftStatus] = React.useState<string>(
+    initialDraft?.status ?? "draft"
+  );
 
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const sentenceRowRefs = React.useRef<Map<number, HTMLDivElement>>(new Map());
@@ -358,6 +375,10 @@ export function DraftEditorClient({
             const finalFlags = (parsed.flags ?? []) as ClaimFlag[];
 
             setDraftId(Number(parsed.draftId));
+            setDraftStatus("draft");
+            setSendAnyway(false);
+            setSendError(null);
+            setSendResult(null);
             setSubject(finalDraft.subject);
             setBody(formattedBody);
             setGeneratedSubject(finalDraft.subject);
@@ -616,25 +637,153 @@ export function DraftEditorClient({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={isStreaming}
-                  onClick={() => void startGeneration(tone, userName)}
-                >
-                  <RefreshCw
-                    className={
-                      isStreaming ? "h-4 w-4 animate-spin" : "h-4 w-4"
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={isStreaming || isSending}
+                    onClick={() => void startGeneration(tone, userName)}
+                  >
+                    <RefreshCw
+                      className={
+                        isStreaming ? "h-4 w-4 animate-spin" : "h-4 w-4"
+                      }
+                    />
+                    Regenerate
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={
+                      isStreaming ||
+                      isSending ||
+                      !subject.trim() ||
+                      !body.trim() ||
+                      (!guardResult.ok && !sendAnyway)
                     }
-                  />
-                  Regenerate
-                </Button>
-                <p className="text-xs text-muted-foreground">
-                  {isEdited
-                    ? "Manual edits checked against full fact registry."
-                    : "Structured draft checked against cited evidence IDs."}
-                </p>
+                    onClick={async () => {
+                      setIsSending(true);
+                      setSendError(null);
+                      setSendResult(null);
+                      try {
+                        const res = await fetch("/api/drafts/send", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            founderId,
+                            draftId,
+                            subject,
+                            body,
+                            sendAnyway,
+                          }),
+                        });
+                        const payload = (await res.json().catch(() => null)) as
+                          | {
+                              ok?: boolean;
+                              error?: string;
+                              draftId?: number;
+                              mode?: string;
+                              recipient?: string;
+                              prefixedSubject?: string;
+                              outboxPath?: string | null;
+                            }
+                          | null;
+                        if (!res.ok || !payload?.ok) {
+                          throw new Error(
+                            payload?.error || "Failed to send test email."
+                          );
+                        }
+                        if (payload.draftId) {
+                          setDraftId(payload.draftId);
+                        }
+                        setDraftStatus("sent_test");
+                        setSendResult({
+                          mode: payload.mode ?? "dryrun",
+                          recipient: payload.recipient ?? "TEST_RECIPIENT",
+                          prefixedSubject: payload.prefixedSubject ?? subject,
+                          outboxPath: payload.outboxPath ?? null,
+                        });
+                      } catch (err) {
+                        setSendError(
+                          err instanceof Error
+                            ? err.message
+                            : "Failed to send test email."
+                        );
+                      } finally {
+                        setIsSending(false);
+                      }
+                    }}
+                  >
+                    {isSending ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Send className="h-4 w-4" />
+                    )}
+                    Send test email
+                  </Button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  {draftStatus === "sent_test" && (
+                    <Badge variant="secondary">sent_test</Badge>
+                  )}
+                  <span>
+                    {isEdited
+                      ? "Manual edits checked against full fact registry."
+                      : "Structured draft checked against cited evidence IDs."}
+                  </span>
+                </div>
               </div>
+
+              {!guardResult.ok && (
+                <label className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={sendAnyway}
+                    onChange={(e) => setSendAnyway(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-primary"
+                  />
+                  <span>
+                    Send anyway (I&apos;ve reviewed the flagged lines)
+                  </span>
+                </label>
+              )}
+
+              {!testRecipientConfigured && (
+                <p className="text-xs text-amber-700 dark:text-amber-300">
+                  TEST_RECIPIENT is not set in environment variables; sending will
+                  refuse until configured.
+                </p>
+              )}
+
+              {sendError && (
+                <div
+                  role="alert"
+                  className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                >
+                  {sendError}
+                </div>
+              )}
+
+              {sendResult && (
+                <div
+                  role="status"
+                  className="flex flex-col gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2.5 text-xs text-foreground"
+                >
+                  <div className="flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-300">
+                    <MailCheck className="h-4 w-4" />
+                    Test email recorded ({sendResult.mode} mode) to{" "}
+                    {sendResult.recipient}
+                  </div>
+                  <p className="text-muted-foreground">
+                    Subject: {sendResult.prefixedSubject}
+                  </p>
+                  {sendResult.outboxPath && (
+                    <p className="font-mono text-[11px] text-muted-foreground">
+                      Saved .eml: {sendResult.outboxPath}
+                    </p>
+                  )}
+                </div>
+              )}
             </CardContent>
           </Card>
 

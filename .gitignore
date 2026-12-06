@@ -39,6 +39,8 @@ outreachos.db
 
 # generated email reports with real addresses
 /data/email-report.csv
+# test-send dryrun eml files
+/data/outbox/
 
 # vercel
 .vercel
