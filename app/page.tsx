@@ -1,17 +1,13 @@
-import Link from "next/link";
-import { count } from "drizzle-orm";
 import {
+  BarChart3,
   CheckCircle2,
-  Database,
   FileText,
+  Lock,
   MailCheck,
   Search,
-  Send,
   ShieldCheck,
-  Sparkles,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { LandingActions } from "@/components/landing-actions";
 import {
   Card,
   CardContent,
@@ -19,197 +15,140 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { db } from "@/db";
-import { drafts, founders, jobs, outreach, startups } from "@/db/schema";
 
-export const dynamic = "force-dynamic";
-
-interface WorkspaceStats {
-  ready: boolean;
-  startups: number;
-  founders: number;
-  drafts: number;
-  outreach: number;
-  queuedJobs: number;
-}
-
-function getWorkspaceStats(): WorkspaceStats {
-  try {
-    const [{ total: startupCount }] = db
-      .select({ total: count() })
-      .from(startups)
-      .all();
-    const [{ total: founderCount }] = db
-      .select({ total: count() })
-      .from(founders)
-      .all();
-    const [{ total: draftCount }] = db
-      .select({ total: count() })
-      .from(drafts)
-      .all();
-    const [{ total: outreachCount }] = db
-      .select({ total: count() })
-      .from(outreach)
-      .all();
-    const [{ total: jobCount }] = db
-      .select({ total: count() })
-      .from(jobs)
-      .all();
-
-    return {
-      ready: true,
-      startups: startupCount,
-      founders: founderCount,
-      drafts: draftCount,
-      outreach: outreachCount,
-      queuedJobs: jobCount,
-    };
-  } catch {
-    return {
-      ready: false,
-      startups: 0,
-      founders: 0,
-      drafts: 0,
-      outreach: 0,
-      queuedJobs: 0,
-    };
-  }
-}
-
-const workflowSteps = [
+const FLOW_STEPS = [
   {
-    step: "01",
-    title: "Add Background & Extract Facts",
+    step: "1",
+    title: "Add your background",
     description:
-      "Upload a CV or fill a quick form to extract verifiable education, company, skill, interest, and project facts.",
+      "Upload a PDF resume or fill quick prompts to extract structured, verified facts.",
     icon: FileText,
   },
   {
-    step: "02",
-    title: "Ranked Startup Founders",
+    step: "2",
+    title: "Find the right people",
     description:
-      "Discover Indian startup founders ranked by warm-path score across shared college, companies, skills, and interests.",
+      "Rank startup founders using transparent overlap across college, companies, skills, and interests.",
     icon: Search,
   },
   {
-    step: "03",
-    title: "Founder Profile & Confidence",
+    step: "3",
+    title: "Draft a true email",
     description:
-      "Inspect startup context, founder background, match reasons, and email confidence from the Rust verifier.",
+      "Every sentence is checked against cited evidence IDs before test delivery.",
     icon: MailCheck,
   },
   {
-    step: "04",
-    title: "Evidence-Linked Draft & Test Send",
+    step: "4",
+    title: "Track outreach",
     description:
-      "Every sentence cites a fact ID and passes the claim-guard checker. SMTP sends are locked to TEST_RECIPIENT.",
-    icon: Send,
-  },
-  {
-    step: "05",
-    title: "Outreach Tracker",
-    description:
-      "Track every conversation across drafted, sent_test, replied, followup, and closed stages.",
+      "Manage test sends, 5-day follow-up reminders, notes, and replies in one board.",
     icon: CheckCircle2,
   },
 ];
 
+const DIFFERENTIATORS = [
+  {
+    title: "Every claim has a source",
+    description:
+      "Evidence-linked drafts pair each statement with a profile fact ID, and the claim guard blocks invented numbers, unverified entities, and misattributed background before sending.",
+    icon: ShieldCheck,
+  },
+  {
+    title: "Explainable matches",
+    description:
+      "Every ranked founder shows exact points by category alongside the shared college, company, skill, or interest reason behind the score.",
+    icon: BarChart3,
+  },
+  {
+    title: "Honest email confidence",
+    description:
+      "Domain pattern guesses are clearly labelled instead of faked as verified, and nothing is ever sent to real founders.",
+    icon: Lock,
+  },
+];
+
 export default function HomePage() {
-  const stats = getWorkspaceStats();
-
   return (
-    <main className="mx-auto flex min-h-screen max-w-5xl flex-col gap-8 px-6 py-12">
-      <header className="flex flex-col gap-4 border-b pb-8 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <Badge variant="secondary">OutreachOS</Badge>
-            <Badge variant={stats.ready ? "default" : "outline"}>
-              <Database className="mr-1 h-3 w-3" />
-              {stats.ready ? "SQLite Ready" : "Migrations Pending"}
-            </Badge>
-          </div>
-          <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">
-            Cold Outreach for Indian Startup Internships
-          </h1>
-          <p className="max-w-2xl text-sm text-muted-foreground sm:text-base">
-            Evidence-linked cold emails, warm-path founder ranking, and safe
-            self-test SMTP delivery powered by local open-source tooling.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" asChild>
-            <Link href="/onboarding">Start Onboarding</Link>
-          </Button>
-          <Button variant="secondary" size="sm" asChild>
-            <Link href="/people">Ranked Founders</Link>
-          </Button>
-          <Button variant="outline" size="sm" asChild>
-            <a href="#workflow">View 5-Step Flow</a>
-          </Button>
-        </div>
-      </header>
-
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        {[
-          { label: "Startups", value: stats.startups },
-          { label: "Founders", value: stats.founders },
-          { label: "Drafts", value: stats.drafts },
-          { label: "Outreach", value: stats.outreach },
-          { label: "Jobs", value: stats.queuedJobs },
-        ].map((item) => (
-          <Card key={item.label}>
-            <CardHeader className="pb-2">
-              <CardDescription>{item.label}</CardDescription>
-              <CardTitle className="text-2xl tabular-nums">
-                {item.value}
-              </CardTitle>
-            </CardHeader>
-          </Card>
-        ))}
-      </section>
-
-      <section id="workflow" className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {workflowSteps.map((item) => {
-          const Icon = item.icon;
-          return (
-            <Card key={item.step}>
-              <CardHeader>
-                <div className="mb-1 flex items-center justify-between">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    STEP {item.step}
-                  </span>
-                  <Icon className="h-4 w-4 text-muted-foreground" />
-                </div>
-                <CardTitle className="text-base">{item.title}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-sm text-muted-foreground">
-                  {item.description}
-                </p>
-              </CardContent>
-            </Card>
-          );
-        })}
-
-        <Card>
-          <CardHeader>
-            <div className="mb-1 flex items-center justify-between">
-              <span className="text-xs font-medium text-muted-foreground">
-                SAFEGUARDS
-              </span>
-              <ShieldCheck className="h-4 w-4 text-muted-foreground" />
-            </div>
-            <CardTitle className="text-base">Claim Guard & Test Lock</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2 text-sm text-muted-foreground">
-            <p className="flex items-center gap-1.5">
-              <Sparkles className="h-3.5 w-3.5 shrink-0" />
-              Fact-ID citations verified before saving or sending.
+    <main className="mx-auto flex min-h-[calc(100vh-3.5rem)] max-w-5xl flex-col justify-between gap-12 px-6 py-12">
+      <div className="space-y-12">
+        <section className="space-y-6 border-b border-border pb-10">
+          <div className="space-y-3">
+            <h1 className="max-w-3xl text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+              Internship outreach to Indian startup founders, built on real
+              overlap.
+            </h1>
+            <p className="max-w-2xl text-base text-muted-foreground">
+              OutreachOS extracts verifiable facts from your background, ranks
+              founders by shared paths with transparent reasons, and checks
+              every email sentence against stored evidence before test delivery.
             </p>
-            <p>Outbound SMTP always overrides recipient to TEST_RECIPIENT.</p>
-          </CardContent>
-        </Card>
-      </section>
+          </div>
+
+          <LandingActions />
+        </section>
+
+        <section aria-labelledby="flow-heading" className="space-y-4">
+          <h2
+            id="flow-heading"
+            className="text-lg font-semibold tracking-tight text-foreground"
+          >
+            How the workflow runs
+          </h2>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {FLOW_STEPS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <Card key={item.step} className="bg-card">
+                  <CardHeader className="pb-2">
+                    <div className="mb-1 flex items-center justify-between text-xs font-medium text-muted-foreground">
+                      <span>Step {item.step}</span>
+                      <Icon className="h-4 w-4 text-primary" aria-hidden="true" />
+                    </div>
+                    <CardTitle className="text-base">{item.title}</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <CardDescription>{item.description}</CardDescription>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        </section>
+
+        <section aria-labelledby="different-heading" className="space-y-4">
+          <h2
+            id="different-heading"
+            className="text-lg font-semibold tracking-tight text-foreground"
+          >
+            What makes it different
+          </h2>
+          <div className="grid gap-4 md:grid-cols-3">
+            {DIFFERENTIATORS.map((card) => {
+              const Icon = card.icon;
+              return (
+                <Card key={card.title} className="bg-card">
+                  <CardHeader>
+                    <div className="mb-1 inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-muted text-foreground">
+                      <Icon className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <CardTitle className="text-base">{card.title}</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-sm text-muted-foreground">
+                      {card.description}
+                    </p>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      <footer className="border-t border-border pt-6 text-xs text-muted-foreground">
+        Test mode: nothing is ever sent to founders.
+      </footer>
     </main>
   );
 }
