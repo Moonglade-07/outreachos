@@ -583,6 +583,10 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
           <p className="mt-1 text-sm text-muted-foreground">
             Track drafts, test sends, replies, and 5-day follow-up reminders.
           </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Statuses after sending are updated by you. Emails here only ever go
+            to your own test address.
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
