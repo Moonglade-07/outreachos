@@ -1,0 +1,36 @@
+Demo Candidate
+Bengaluru | github.com/demo-candidate
+
+PROFILE
+Final-year engineering student passionate
+for innovation and building meaningful AI solutions. Demonstrates strong technical
+proficiency.
+
+EDUCATION
+National Institute of Technology, Surathkal
+B.Tech in Computer Science and Engineering | 2022 - 2026 | CGPA: 8.7/10
+Relevant Coursework: Data Structures, Algorithms, Operating Systems
+
+EXPERIENCE
+Future Founders Internship @ OkCredit | Dec 2024 – Jan 2025 [Certificate]
+EatUp — Hyperlocal Food Delivery
+• Built customer ordering and live tracking screens using Kotlin, Jetpack Compose, and Retrofit
+• Tracked merchant onboarding KPIs in Google Sheets and Google BigQuery pipelines on GCP
+
+Data Engineering Trainee | Tata Steel — Vocational Training | May 2024 – Jul 2024
+• Automated telemetry ETL jobs using Python and Pandas
+
+PROJECTS
+PulseBoard (Express.js, React, PostgreSQL) [GitHub] | Jan 2025 – Mar 2025
+• Built an analytics dashboard with automated anomaly alerts and REST APIs.
+Languages: TypeScript, SQL
+InsightFlow (Python, FastAPI, Ollama) [GitHub] | Oct 2024
+• Designed multi-step telemetry summarization pipeline.
+
+SKILLS & EXPERTISE
+Languages: Java, Kotlin, Python, TypeScript, SQL
+Frameworks: Jetpack Compose, Express.js, React, FastAPI, Retrofit
+Cloud & Data: Pandas, PostgreSQL, Google Sheets, Google BigQuery, GCP
+
+ACHIEVEMENTS
+• Winner at Campus AI Hackathon 2024

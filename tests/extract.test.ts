@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { after, describe, it } from "node:test";
 import { sqlite } from "../db/index.ts";
 import {
@@ -7,7 +9,9 @@ import {
   extractFactsHeuristic,
   extractFactsWithMeta,
   filterVerifiedFacts,
+  formatSectionLabelledText,
   loadDbVocabulary,
+  preprocessCvText,
 } from "../lib/extract.ts";
 
 after(() => {
@@ -213,6 +217,188 @@ describe("extractFacts with Ollama and fallback behavior", () => {
       );
       assert.ok(
         result.facts.some((f) => f.type === "company" && f.value === "Flipkart")
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe("sample-cv.txt quality regression checks", () => {
+  const fixturePath = path.resolve(
+    process.cwd(),
+    "tests/fixtures/sample-cv.txt"
+  );
+  const sampleCvFixture = fs.readFileSync(fixturePath, "utf8");
+
+  it("joins wrapped lines and strips headers/fragments", () => {
+    const preprocessed = preprocessCvText(sampleCvFixture);
+    assert.ok(
+      preprocessed.includes(
+        "Final-year engineering student passionate for innovation and building meaningful AI solutions. Demonstrates strong technical proficiency."
+      )
+    );
+
+    const labelled = formatSectionLabelledText(sampleCvFixture);
+    assert.ok(labelled.includes("[SECTION: EXPERIENCE]"));
+    assert.ok(labelled.includes("[SECTION: SKILLS]"));
+  });
+
+  it("extracts accurate companies, skills, education, coursework, and projects without false positives", () => {
+    const vocab = loadDbVocabulary();
+    const facts = extractFactsHeuristic(sampleCvFixture, vocab);
+
+    const companies = facts
+      .filter((f) => f.type === "company")
+      .map((f) => f.value);
+    assert.deepEqual(companies, ["OkCredit", "Tata Steel"]);
+    assert.ok(!companies.includes("Google"));
+    assert.ok(!companies.includes("Data Engineering Trainee"));
+
+    const skills = facts
+      .filter((f) => f.type === "skill")
+      .map((f) => f.value);
+    for (const expectedSkill of [
+      "Kotlin",
+      "Jetpack Compose",
+      "Express.js",
+      "Pandas",
+      "Retrofit",
+      "Python",
+      "TypeScript",
+      "Google Sheets",
+      "Google BigQuery",
+      "GCP",
+      "Data Structures",
+    ]) {
+      assert.ok(
+        skills.includes(expectedSkill),
+        `Expected skill "${expectedSkill}" in ${JSON.stringify(skills)}`
+      );
+    }
+    for (const blocked of [
+      "engineering",
+      "design",
+      "software engineering",
+      "development",
+      "systems",
+      "proficiency.",
+    ]) {
+      assert.ok(
+        !skills.some((s) => s.toLowerCase() === blocked),
+        `Unexpected stopword/fragment "${blocked}" in skills`
+      );
+    }
+
+    const education = facts
+      .filter((f) => f.type === "education")
+      .map((f) => f.value);
+    assert.ok(education.includes("NIT Surathkal"));
+    assert.ok(education.includes("B.Tech in Computer Science and Engineering"));
+    assert.ok(!education.some((e) => /coursework|data structures/i.test(e)));
+
+    const projects = facts
+      .filter((f) => f.type === "project")
+      .map((f) => f.value);
+    assert.deepEqual(projects, [
+      "EatUp — Hyperlocal Food Delivery",
+      "PulseBoard (Express.js, React, PostgreSQL)",
+      "InsightFlow (Python, FastAPI, Ollama)",
+    ]);
+
+    for (const fact of facts) {
+      assert.ok(fact.value.length >= 3 && fact.value.length <= 120);
+      assert.ok(!/^[a-z].*\.$/.test(fact.value));
+      assert.ok(
+        ![
+          "PROFILE",
+          "EDUCATION",
+          "EXPERIENCE",
+          "PROJECTS",
+          "SKILLS & EXPERTISE",
+          "ACHIEVEMENTS",
+        ].includes(fact.value.toUpperCase())
+      );
+    }
+  });
+
+  it("applies header, fragment, product-company, and stopword filters to Ollama results and sets num_ctx 4096", async () => {
+    const originalFetch = globalThis.fetch;
+    let capturedBody: {
+      prompt?: string;
+      options?: { temperature?: number; num_ctx?: number };
+    } = {};
+
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      if (typeof init?.body === "string") {
+        capturedBody = JSON.parse(init.body);
+      }
+      return new Response(
+        JSON.stringify({
+          response: JSON.stringify({
+            facts: [
+              {
+                type: "company",
+                value: "Google",
+                source_snippet:
+                  "Tracked merchant onboarding KPIs in Google Sheets and Google BigQuery pipelines on GCP",
+              },
+              {
+                type: "company",
+                value: "Data Engineering Trainee",
+                source_snippet:
+                  "Data Engineering Trainee | Tata Steel — Vocational Training",
+              },
+              {
+                type: "company",
+                value: "OkCredit",
+                source_snippet: "Future Founders Internship @ OkCredit",
+              },
+              {
+                type: "skill",
+                value: "Kotlin",
+                source_snippet:
+                  "Languages: Java, Kotlin, Python, TypeScript, SQL",
+              },
+              {
+                type: "skill",
+                value: "software engineering",
+                source_snippet: "Final-year engineering student",
+              },
+              {
+                type: "education",
+                value: "ACHIEVEMENTS",
+                source_snippet: "ACHIEVEMENTS",
+              },
+              {
+                type: "skill",
+                value: "proficiency.",
+                source_snippet: "proficiency.",
+              },
+              {
+                type: "project",
+                value: "Languages: TypeScript, SQL",
+                source_snippet: "Languages: TypeScript, SQL",
+              },
+            ],
+          }),
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }) as typeof fetch;
+
+    try {
+      const result = await extractFactsWithMeta(sampleCvFixture, {
+        ollamaUrl: "http://mock-ollama.local",
+        model: "qwen2.5:3b",
+      });
+      assert.equal(result.method, "ollama");
+      assert.equal(typeof result.durationMs, "number");
+      assert.equal(capturedBody.options?.num_ctx, 4096);
+      assert.ok(capturedBody.prompt?.includes("[SECTION: EXPERIENCE]"));
+      assert.deepEqual(
+        result.facts.map((f) => `${f.type}:${f.value}`),
+        ["company:OkCredit", "skill:Kotlin"]
       );
     } finally {
       globalThis.fetch = originalFetch;
