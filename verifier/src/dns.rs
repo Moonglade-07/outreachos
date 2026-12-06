@@ -1,11 +1,13 @@
 //! Cached DNS MX lookup with RFC 5321 A-record fallback.
 
 use crate::patterns::normalise_domain;
-use hickory_resolver::config::{ResolverConfig, ResolverOpts};
+use hickory_resolver::config::{NameServerConfig, ResolverConfig, ResolverOpts};
+use hickory_resolver::system_conf::read_system_conf;
 use hickory_resolver::TokioAsyncResolver;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::future::Future;
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -66,14 +68,51 @@ pub struct HickoryDnsBackend {
     resolver: TokioAsyncResolver,
 }
 
+fn is_routable_nameserver(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => !v4.is_unspecified() && !v4.is_link_local(),
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            let is_site_local_fec0 = (first & 0xffc0) == 0xfec0;
+            let is_link_local = (first & 0xffc0) == 0xfe80;
+            !v6.is_unspecified() && !is_site_local_fec0 && !is_link_local
+        }
+    }
+}
+
 impl HickoryDnsBackend {
     pub fn new() -> Self {
         let mut opts = ResolverOpts::default();
-        opts.timeout = DNS_TIMEOUT;
+        opts.timeout = Duration::from_secs(2);
         opts.attempts = 1;
+        opts.num_concurrent_reqs = 2;
 
-        let resolver = TokioAsyncResolver::tokio_from_system_conf()
-            .unwrap_or_else(|_| TokioAsyncResolver::tokio(ResolverConfig::default(), opts));
+        let config = match read_system_conf() {
+            Ok((sys_cfg, sys_opts)) => {
+                opts.rotate = sys_opts.rotate;
+                let mut filtered: Vec<NameServerConfig> = sys_cfg
+                    .name_servers()
+                    .iter()
+                    .filter(|ns| is_routable_nameserver(ns.socket_addr.ip()))
+                    .cloned()
+                    .collect();
+                // Prefer IPv4 resolvers first when available for reliable Windows lookup latency.
+                filtered.sort_by_key(|ns| u8::from(ns.socket_addr.ip().is_ipv6()));
+
+                if filtered.is_empty() {
+                    ResolverConfig::default()
+                } else {
+                    ResolverConfig::from_parts(
+                        sys_cfg.domain().cloned(),
+                        sys_cfg.search().to_vec(),
+                        filtered,
+                    )
+                }
+            }
+            Err(_) => ResolverConfig::default(),
+        };
+
+        let resolver = TokioAsyncResolver::tokio(config, opts);
 
         Self { resolver }
     }
@@ -403,5 +442,19 @@ mod tests {
         let res = resolver.resolve("slow.example").await;
         assert_eq!(res.status, MxStatus::InvalidDomain);
         assert!(res.note.unwrap_or_default().contains("timed out"));
+    }
+
+    #[test]
+    fn filters_windows_site_local_fec0_nameservers() {
+        assert!(!is_routable_nameserver(
+            "fec0:0:0:ffff::1".parse::<IpAddr>().unwrap()
+        ));
+        assert!(!is_routable_nameserver(
+            "fe80::1".parse::<IpAddr>().unwrap()
+        ));
+        assert!(is_routable_nameserver(
+            "10.68.130.37".parse::<IpAddr>().unwrap()
+        ));
+        assert!(is_routable_nameserver("8.8.8.8".parse::<IpAddr>().unwrap()));
     }
 }
