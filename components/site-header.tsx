@@ -39,6 +39,11 @@ const NAV_ITEMS: NavItem[] = [
     href: "/tracker",
     isActive: (pathname) => pathname.startsWith("/tracker"),
   },
+  {
+    label: "How it works",
+    href: "/how-it-works",
+    isActive: (pathname) => pathname === "/how-it-works",
+  },
 ];
 
 export function SiteHeader() {
