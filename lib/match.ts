@@ -104,6 +104,7 @@ function normalizeSkillKey(raw: string): string {
 
 function normalizeCompanyKey(raw: string): string {
   return normalizeComparable(raw)
+    .replace(/\./g, " ")
     .replace(/\b(?:pvt|private|limited|ltd|inc|llc|corp|co)\b/g, "")
     .replace(/\s+/g, " ")
     .trim();
