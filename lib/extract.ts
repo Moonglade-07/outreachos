@@ -306,9 +306,6 @@ const INLINE_SECTION_PREFIXES: Array<{ section: Exclude<CvSection, "none">; patt
   { section: "interests", pattern: /^(?:interests?|looking\s+for|why\s+startups)\s*:\s*(.+)$/i },
 ];
 
-const ROLE_OR_DATE_HINT =
-  /\b(?:intern(?:ship)?|engineer|developer|analyst|researcher|associate|fellow|lead|architect|consultant|sde|20\d{2}|present)\b/i;
-
 function collapseWhitespace(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
@@ -540,41 +537,155 @@ function splitSkillTokens(rawLine: string): string[] {
     });
 }
 
+const DATE_SPAN_OR_MONTH_TAIL =
+  /(?:\s*[,|(\-–—]?\s*(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+)?20\d{2}(?:\s*[-–—to]+\s*(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+)?(?:20\d{2}|present|current|ongoing))?\)?\s*)+$/i;
+
 const DATE_SPAN_ONLY =
-  /^(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+)?20\d{2}(?:\s*[-–—]\s*(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s*)?(?:20\d{2}|present|current))?$/i;
+  /^(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+)?20\d{2}(?:\s*[-–—to]+\s*(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s*)?(?:20\d{2}|present|current|ongoing))?$/i;
 
-function parseExperienceCompany(line: string): string | null {
-  if (
-    /^[•·◦▪*-]\s*(?:built|developed|implemented|created|designed|worked|led|reduced|improved|optimized|integrated|migrated|wrote)\b/i.test(
-      line
-    )
-  ) {
+const COMPANY_ROLE_HINT =
+  /\b(?:intern(?:ship)?|trainee|training|engineer(?:ing)?|developer|analyst|researcher|associate|fellow(?:ship)?|lead|architect|consultant|manager|coordinator|executive|apprentice|sde|software|data|product|summer|winter|vocational)\b/i;
+
+const FORBIDDEN_COMPANY_WORDS =
+  /\b(?:intern(?:ship)?|trainee|training|engineer|developer|analyst)\b/i;
+
+const BULLET_VERB_LINE =
+  /^[•·◦▪▸*-]\s*(?:built|developed|implemented|created|designed|worked|led|reduced|improved|optimized|integrated|migrated|wrote|automated|managed|collaborated|deployed|engineered|achieved|used|analyzed)\b/i;
+
+function isKnownCompanyExact(value: string, knownCompanies: string[]): string | null {
+  const lower = value.toLowerCase();
+  for (const known of knownCompanies) {
+    if (known.toLowerCase() === lower) {
+      return known;
+    }
+  }
+  return null;
+}
+
+function cleanOrganizationName(raw: string): string {
+  let cleaned = stripLeadingDecorations(collapseWhitespace(raw));
+  // Strip bracketed annotations like [Certificate], [Offer], etc.
+  cleaned = cleaned.replace(/\s*\[[^\]]*\]/g, "");
+  // Strip trailing parenthesized locations/dates like (Remote), (May 2025 - Jul 2025)
+  cleaned = cleaned.replace(/\s*\([^)]*(?:20\d{2}|remote|hybrid|onsite|certificate|india|bengaluru|bangalore|mumbai|delhi|hyderabad|pune)[^)]*\)/gi, "");
+  // Strip trailing date phrases
+  cleaned = cleaned.replace(DATE_SPAN_OR_MONTH_TAIL, "");
+  // Strip descriptors after dashes (e.g. "Tata Steel — Vocational Training")
+  cleaned = cleaned.replace(/\s+[—–-]\s+.*$/, "");
+  // Strip trailing commas/pipes/colons
+  cleaned = cleaned.replace(/[,|;:\s-]+$/, "").trim();
+  return cleaned;
+}
+
+function acceptCompanyCandidate(
+  rawOrg: string,
+  knownCompanies: string[]
+): string | null {
+  const cleaned = cleanOrganizationName(rawOrg);
+  if (!cleaned || cleaned.length < 2 || cleaned.length > 60) {
+    return null;
+  }
+  if (isSectionHeader(cleaned) || DATE_SPAN_ONLY.test(cleaned)) {
+    return null;
+  }
+  if (/[.:!?]$/.test(cleaned) && /^[a-z]/.test(cleaned)) {
     return null;
   }
 
-  const cleaned = stripLeadingDecorations(collapseWhitespace(line));
-  if (!cleaned || !ROLE_OR_DATE_HINT.test(cleaned)) {
+  const canonical = isKnownCompanyExact(cleaned, knownCompanies);
+  if (canonical) {
+    return canonical;
+  }
+
+  if (FORBIDDEN_COMPANY_WORDS.test(cleaned)) {
     return null;
   }
 
-  const atMatch = cleaned.match(
-    /\b(?:at|@)\s+([A-Z][A-Za-z0-9.&' -]{1,40}?)(?:\s*(?:[|,(\-–—]|$))/
+  if (/^(?:remote|hybrid|onsite|certificate|present|current|india)$/i.test(cleaned)) {
+    return null;
+  }
+
+  return cleaned;
+}
+
+export function parseExperienceCompany(
+  line: string,
+  knownCompanies: string[] = []
+): string | null {
+  if (/^[•·◦▪▸*-]/.test(line) || BULLET_VERB_LINE.test(line)) {
+    return null;
+  }
+
+  const cleaned = collapseWhitespace(line);
+  if (!cleaned) return null;
+
+  // Strip trailing [Certificate] and trailing pipe date/location segments first
+  const withoutBrackets = cleaned.replace(/\s*\[[^\]]*\]/g, "").trim();
+
+  // Pattern 1: "Title @ Org" or "Title at Org"
+  const atMatch = withoutBrackets.match(
+    /^.+?\s+(?:@|\bat\b)\s+(.+)$/i
   );
   if (atMatch?.[1]) {
-    return atMatch[1].trim();
+    const firstSegment = atMatch[1].split(/\s*\|\s*/)[0] ?? atMatch[1];
+    return acceptCompanyCandidate(firstSegment, knownCompanies);
   }
 
-  const parts = cleaned
-    .split(/\s*[|,—–]\s*/)
-    .map((p) => p.replace(/\s*\([^)]*\)\s*$/, "").trim())
-    .filter((p) => p.length >= 2 && !DATE_SPAN_ONLY.test(p));
+  // Split by pipe "|" and remove pure dates / locations
+  const pipeParts = withoutBrackets
+    .split(/\s*\|\s*/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0 && !DATE_SPAN_ONLY.test(part));
 
-  if (parts.length >= 2) {
-    const candidate = parts.find(
-      (part) => !ROLE_OR_DATE_HINT.test(part) && part.length <= 40
-    );
-    if (candidate) {
-      return candidate;
+  // Pattern 2: "Title | Org" (or "Org | Title")
+  if (pipeParts.length >= 2) {
+    const first = pipeParts[0];
+    const second = pipeParts[1];
+    const firstHasRole = COMPANY_ROLE_HINT.test(first);
+    const secondCandidate = acceptCompanyCandidate(second, knownCompanies);
+    const firstCandidate = acceptCompanyCandidate(first, knownCompanies);
+
+    if (firstHasRole && secondCandidate) {
+      return secondCandidate;
+    }
+    if (!firstHasRole && firstCandidate && COMPANY_ROLE_HINT.test(second)) {
+      return firstCandidate;
+    }
+    if (secondCandidate && !firstHasRole) {
+      return secondCandidate;
+    }
+  }
+
+  // Strip any trailing pipe date on single-header lines before checking "Org — Role" / "Title, Org"
+  const primarySegment = pipeParts[0] ?? withoutBrackets;
+  const withoutDates = primarySegment
+    .replace(DATE_SPAN_OR_MONTH_TAIL, "")
+    .trim();
+
+  // Pattern 3: "Org — Role" (or "Role — Org")
+  const dashMatch = withoutDates.match(/^(.+?)\s+[—–-]\s+(.+)$/);
+  if (dashMatch?.[1] && dashMatch?.[2]) {
+    const left = dashMatch[1].trim();
+    const right = dashMatch[2].trim();
+    const leftHasRole = COMPANY_ROLE_HINT.test(left);
+    const rightHasRole = COMPANY_ROLE_HINT.test(right);
+
+    if (rightHasRole && !leftHasRole) {
+      return acceptCompanyCandidate(left, knownCompanies);
+    }
+    if (leftHasRole && !rightHasRole) {
+      return acceptCompanyCandidate(right, knownCompanies);
+    }
+    return null;
+  }
+
+  // Pattern 4: "Title, Org"
+  const commaIdx = withoutDates.indexOf(",");
+  if (commaIdx > 0) {
+    const left = withoutDates.slice(0, commaIdx).trim();
+    const right = withoutDates.slice(commaIdx + 1).trim();
+    if (COMPANY_ROLE_HINT.test(left)) {
+      return acceptCompanyCandidate(right, knownCompanies);
     }
   }
 
@@ -675,20 +786,12 @@ export function extractFactsHeuristic(
       }
     }
 
-    // 2. DB company matching & experience company parsing
-    if (activeSection === "experience" || activeSection === "none") {
-      for (const company of vocabulary.companies) {
-        if (matchWordKeyword(content, company)) {
-          collected.push({
-            type: "company",
-            value: company,
-            source_snippet: line,
-          });
-        }
-      }
-    }
+    // 2. Company extraction strictly from Experience section entry headers
     if (activeSection === "experience") {
-      const inferredCompany = parseExperienceCompany(content);
+      const inferredCompany = parseExperienceCompany(
+        content,
+        vocabulary.companies
+      );
       if (inferredCompany) {
         collected.push({
           type: "company",
