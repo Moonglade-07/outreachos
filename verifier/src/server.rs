@@ -1,7 +1,7 @@
 //! Axum HTTP server exposing /find, /verify, and /health.
 
 use crate::dns::DnsResolver;
-use crate::score::{evaluate_find, evaluate_verify, FindResponse, VerifyResponse};
+use crate::score::{evaluate_find_with_mode, evaluate_verify, FindResponse, VerifyResponse};
 use crate::smtp::SmtpProbe;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -24,12 +24,18 @@ pub struct HealthResponse {
     pub service: &'static str,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Deserialize)]
 pub struct FindRequest {
     pub first: String,
     #[serde(default)]
     pub last: String,
     pub domain: String,
+    #[serde(default = "default_true")]
+    pub smtp: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -84,12 +90,13 @@ async fn find_handler(
         ));
     }
 
-    let result = evaluate_find(
+    let result = evaluate_find_with_mode(
         &state.dns,
         state.smtp.as_ref(),
         &payload.first,
         &payload.last,
         &payload.domain,
+        payload.smtp,
     )
     .await;
 
@@ -180,6 +187,7 @@ mod tests {
                 first: "Rahul".to_string(),
                 last: "Sharma".to_string(),
                 domain: "acme.com".to_string(),
+                smtp: true,
             }),
         )
         .await
@@ -188,6 +196,26 @@ mod tests {
         assert_eq!(res.candidates[0].email, "rahul.sharma@acme.com");
         assert_eq!(res.candidates[0].breakdown.score, 100);
         assert_eq!(res.candidates[0].breakdown.smtp, SmtpStatus::Accepted);
+    }
+
+    #[tokio::test]
+    async fn find_endpoint_supports_pattern_only_mode_via_smtp_false() {
+        let state = test_state();
+        let Json(res) = find_handler(
+            State(state),
+            Json(FindRequest {
+                first: "Rahul".to_string(),
+                last: "Sharma".to_string(),
+                domain: "acme.com".to_string(),
+                smtp: false,
+            }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(res.candidates[0].email, "rahul.sharma@acme.com");
+        assert_eq!(res.candidates[0].breakdown.score, 60);
+        assert_eq!(res.candidates[0].breakdown.smtp, SmtpStatus::Unreachable);
     }
 
     #[tokio::test]

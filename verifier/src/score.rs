@@ -128,12 +128,49 @@ pub async fn evaluate_find(
     last: &str,
     raw_domain: &str,
 ) -> FindResponse {
+    evaluate_find_with_mode(dns, smtp_probe, first, last, raw_domain, true).await
+}
+
+pub async fn evaluate_find_with_mode(
+    dns: &DnsResolver,
+    smtp_probe: &dyn SmtpProbe,
+    first: &str,
+    last: &str,
+    raw_domain: &str,
+    smtp_enabled: bool,
+) -> FindResponse {
     let domain = normalise_domain(raw_domain);
     let candidates = generate_candidates(first, last, &domain);
     let dns_result = dns.resolve(&domain).await;
 
     if dns_result.status == MxStatus::InvalidDomain {
-        let scored = score_without_smtp(&candidates, &dns_result, SmtpStatus::Unreachable, false);
+        let scored = score_without_smtp(
+            &candidates,
+            &dns_result,
+            SmtpStatus::Unreachable,
+            false,
+            None,
+        );
+        return FindResponse {
+            first: first.to_string(),
+            last: last.to_string(),
+            domain,
+            mx: dns_result.status,
+            mx_hosts: dns_result.mx_hosts,
+            catch_all: false,
+            port_25_blocked: false,
+            candidates: scored,
+        };
+    }
+
+    if !smtp_enabled {
+        let scored = score_without_smtp(
+            &candidates,
+            &dns_result,
+            SmtpStatus::Unreachable,
+            false,
+            Some("SMTP probing disabled (pattern_only mode)".to_string()),
+        );
         return FindResponse {
             first: first.to_string(),
             last: last.to_string(),
@@ -148,7 +185,13 @@ pub async fn evaluate_find(
 
     let catch_check = detect_catch_all(smtp_probe, &dns_result.mx_hosts, &domain).await;
     if catch_check.port_25_blocked {
-        let scored = score_without_smtp(&candidates, &dns_result, SmtpStatus::Unreachable, false);
+        let scored = score_without_smtp(
+            &candidates,
+            &dns_result,
+            SmtpStatus::Unreachable,
+            false,
+            None,
+        );
         return FindResponse {
             first: first.to_string(),
             last: last.to_string(),
@@ -162,7 +205,7 @@ pub async fn evaluate_find(
     }
 
     if catch_check.catch_all {
-        let scored = score_without_smtp(&candidates, &dns_result, SmtpStatus::Accepted, true);
+        let scored = score_without_smtp(&candidates, &dns_result, SmtpStatus::Accepted, true, None);
         return FindResponse {
             first: first.to_string(),
             last: last.to_string(),
@@ -278,12 +321,16 @@ fn score_without_smtp(
     dns_result: &DnsLookupResult,
     smtp_status: SmtpStatus,
     catch_all: bool,
+    extra_note: Option<String>,
 ) -> Vec<CandidateScore> {
     candidates
         .iter()
         .map(|c| {
             let mut notes = Vec::new();
             if let Some(ref note) = dns_result.note {
+                notes.push(note.clone());
+            }
+            if let Some(ref note) = extra_note {
                 notes.push(note.clone());
             }
             CandidateScore {
@@ -443,5 +490,33 @@ mod tests {
         }
         assert_eq!(result.candidates[0].email, "rahul.sharma@acme.com");
         assert_eq!(result.candidates[0].breakdown.score, 60);
+    }
+
+    struct PanicSmtp;
+    impl SmtpProbe for PanicSmtp {
+        fn probe_rcpt<'a>(
+            &'a self,
+            _mx_host: &'a str,
+            _email: &'a str,
+        ) -> BoxFuture<'a, SmtpProbeOutcome> {
+            panic!("SMTP probe must not be called in pattern_only mode");
+        }
+    }
+
+    #[tokio::test]
+    async fn skips_smtp_probes_when_smtp_flag_is_false() {
+        let probe = PanicSmtp;
+        let result =
+            evaluate_find_with_mode(&valid_dns(), &probe, "Rahul", "Sharma", "acme.com", false)
+                .await;
+        assert!(!result.port_25_blocked);
+        assert!(!result.catch_all);
+        assert_eq!(result.candidates[0].email, "rahul.sharma@acme.com");
+        assert_eq!(result.candidates[0].breakdown.score, 60);
+        assert!(result.candidates[0]
+            .breakdown
+            .notes
+            .iter()
+            .any(|n| n.contains("pattern_only")));
     }
 }
