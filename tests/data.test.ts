@@ -3,7 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
-import { sqlite } from "../db/index.ts";
+import { inArray } from "drizzle-orm";
+import { db, sqlite } from "../db/index.ts";
+import { startups } from "../db/schema.ts";
 import { normaliseDomain, parseCsv, splitPipeList } from "../lib/csv.ts";
 import { SEED_FILES, seedFromCsv } from "../scripts/seed.ts";
 import { validateDataFiles } from "../scripts/validate-data.ts";
@@ -54,16 +56,33 @@ describe("splitPipeList", () => {
 });
 
 describe("seed script fake-data isolation", () => {
-  it("ignores data/sample-fake.csv and only targets startups.csv and founders.csv", () => {
+  it("ignores data/sample-fake.csv, only targets startups.csv and founders.csv, and is idempotent", () => {
     assert.deepEqual(Object.values(SEED_FILES), [
       "data/startups.csv",
       "data/founders.csv",
     ]);
-    const result = seedFromCsv();
-    assert.equal(result.upsertedStartups, 0);
-    assert.equal(result.upsertedFounders, 0);
-    assert.equal(result.totalStartups, 0);
-    assert.equal(result.totalFounders, 0);
+
+    const report = validateDataFiles();
+    const first = seedFromCsv();
+    const second = seedFromCsv();
+
+    assert.equal(first.upsertedStartups, report.uniqueStartups);
+    assert.equal(first.upsertedFounders, report.validFounders);
+    assert.equal(second.totalStartups, first.totalStartups);
+    assert.equal(second.totalFounders, first.totalFounders);
+
+    const fakeMatches = db
+      .select({ domain: startups.domain })
+      .from(startups)
+      .where(
+        inArray(startups.domain, [
+          "fakepaydemo.example",
+          "mockcloud.invalid",
+          "testai.example",
+        ])
+      )
+      .all();
+    assert.equal(fakeMatches.length, 0);
   });
 });
 
