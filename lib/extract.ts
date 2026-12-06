@@ -31,6 +31,7 @@ export interface ExtractFactsOptions {
 export interface ExtractFactsWithMetaResult {
   facts: ExtractedFact[];
   method: "ollama" | "heuristic" | "empty";
+  durationMs: number;
 }
 
 const rawFactSchema = z.object({
@@ -607,35 +608,146 @@ export function isFragmentValue(type: FactType, value: string): boolean {
   return false;
 }
 
+const COMPANY_PRODUCT_PHRASES: Array<{ company: string; products: RegExp }> = [
+  {
+    company: "google",
+    products:
+      /\bgoogle\s+(?:sheets?|bigquery|cloud|workspace|analytics|colab|drive|play|maps|classroom|forms|docs|slides|meet|ads|tag\s+manager|data\s+studio|looker\s+studio|fonts?|chrome|pay)\b/gi,
+  },
+  {
+    company: "microsoft",
+    products:
+      /\bmicrosoft\s+(?:excel|word|office|powerpoint|teams|azure|365|power\s+bi|sql\s+server|vs\s+code|visual\s+studio)\b/gi,
+  },
+];
+
+function isProductFalsePositiveCompany(company: string, snippet: string): boolean {
+  const lower = company.toLowerCase();
+  for (const entry of COMPANY_PRODUCT_PHRASES) {
+    if (entry.company !== lower) continue;
+    entry.products.lastIndex = 0;
+    const withoutProducts = snippet.replace(entry.products, " ");
+    const stillMentionsCompany = new RegExp(
+      `(?<![A-Za-z0-9])${escapeRegExp(company)}(?![A-Za-z0-9])`,
+      "i"
+    ).test(withoutProducts);
+    if (!stillMentionsCompany) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function resolveSectionForSnippet(
+  snippet: string,
+  preprocessedText: string
+): CvSection {
+  if (!preprocessedText) return "none";
+  const lines = preprocessedText.split("\n");
+  let current: CvSection = "none";
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const heading = detectSectionHeading(line);
+    if (heading) {
+      current = heading;
+      continue;
+    }
+    const inline = detectInlineSection(line);
+    const active = inline ? inline.section : current;
+    if (line.includes(snippet) || snippet.includes(line)) {
+      return active;
+    }
+  }
+
+  return "none";
+}
+
+function sanitizeVerifiedFact(
+  fact: ExtractedFact,
+  sourceText: string,
+  normalizedText: string,
+  knownCompanies: string[]
+): ExtractedFact | null {
+  const snippet = fact.source_snippet.trim();
+  const matchesSource =
+    Boolean(snippet) &&
+    (sourceText.includes(snippet) ||
+      (Boolean(normalizedText) && normalizedText.includes(snippet)));
+  if (!matchesSource) {
+    return null;
+  }
+
+  let value = normalizeFactValue(fact.type, fact.value);
+  if (!value || isSectionHeader(value)) {
+    return null;
+  }
+
+  if (fact.type === "skill") {
+    const snippetSection = resolveSectionForSnippet(snippet, normalizedText);
+    const fromSkillOrCoursework =
+      snippetSection === "skills" ||
+      /coursework/i.test(snippet) ||
+      /^(?:languages?|frameworks?|tools?|databases?|libraries|tech\s*stack)\s*:/i.test(
+        snippet
+      );
+    if (!isValidSkillValue(value, fromSkillOrCoursework)) {
+      return null;
+    }
+    value = canonicalizeSkill(value);
+  } else if (fact.type === "company") {
+    if (isProductFalsePositiveCompany(value, snippet)) {
+      return null;
+    }
+    const accepted = acceptCompanyCandidate(value, knownCompanies);
+    if (!accepted) {
+      return null;
+    }
+    value = accepted;
+  } else if (fact.type === "project") {
+    if (
+      LABEL_COLON_LINE.test(value) ||
+      BULLET_VERB_LINE.test(value) ||
+      /^[•·◦▪▸*-]/.test(value)
+    ) {
+      return null;
+    }
+    value = cleanProjectTitle(value);
+  }
+
+  if (!value || isSectionHeader(value) || isFragmentValue(fact.type, value)) {
+    return null;
+  }
+
+  return {
+    type: fact.type,
+    value,
+    source_snippet: snippet,
+  };
+}
+
 export function filterVerifiedFacts(
   candidates: ExtractedFact[],
   sourceText: string,
-  normalizedText?: string
+  normalizedText?: string,
+  knownCompanies: string[] = []
 ): ExtractedFact[] {
+  const effectiveNormalized = normalizedText ?? preprocessCvText(sourceText);
   const verified: ExtractedFact[] = [];
+
   for (const fact of candidates) {
-    const snippet = fact.source_snippet.trim();
-    const matchesSource =
-      Boolean(snippet) &&
-      (sourceText.includes(snippet) ||
-        Boolean(normalizedText && normalizedText.includes(snippet)));
-    if (!matchesSource) {
-      continue;
+    const sanitized = sanitizeVerifiedFact(
+      fact,
+      sourceText,
+      effectiveNormalized,
+      knownCompanies
+    );
+    if (sanitized) {
+      verified.push(sanitized);
     }
-    const normalizedValue = normalizeFactValue(fact.type, fact.value);
-    if (
-      !normalizedValue ||
-      isSectionHeader(normalizedValue) ||
-      isFragmentValue(fact.type, normalizedValue)
-    ) {
-      continue;
-    }
-    verified.push({
-      type: fact.type,
-      value: normalizedValue,
-      source_snippet: snippet,
-    });
   }
+
   return deduplicateFacts(verified);
 }
 
@@ -705,29 +817,64 @@ export function loadDbVocabulary(): DbVocabulary {
   };
 }
 
-function buildExtractionPrompt(text: string): string {
-  const clipped = text.slice(0, 12_000);
+export function formatSectionLabelledText(rawText: string): string {
+  const preprocessed = preprocessCvText(rawText);
+  if (!preprocessed) return "";
+
+  const lines = preprocessed.split("\n");
+  const output: string[] = [];
+  let activeSection: CvSection = "none";
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const heading = detectSectionHeading(line);
+    if (heading) {
+      activeSection = heading;
+      output.push(`[SECTION: ${heading.toUpperCase()}]`);
+      continue;
+    }
+
+    output.push(
+      activeSection === "none"
+        ? line
+        : `[${activeSection.toUpperCase()}] ${line}`
+    );
+  }
+
+  return output.join("\n").slice(0, 6_000);
+}
+
+function buildExtractionPrompt(sectionLabelledText: string): string {
+  const clipped = sectionLabelledText.slice(0, 6_000);
   return [
-    "Extract ONLY factual background items that explicitly appear in the student CV/profile text below.",
+    "Extract ONLY factual background items that explicitly appear in the section-labelled student CV below.",
     "Do NOT invent, infer, or paraphrase anything outside the text.",
-    'Return valid JSON matching this exact schema: {"facts":[{"type":"education"|"company"|"skill"|"interest"|"project","value":"string","source_snippet":"exact verbatim substring from the text"}]}',
-    "Rules:",
+    'Return valid JSON matching this exact schema: {"facts":[{"type":"education"|"company"|"skill"|"interest"|"project","value":"string","source_snippet":"exact verbatim substring from the CV line"}]}',
+    "Strict rules:",
     '- "type" must be one of: education, company, skill, interest, project.',
-    '- "value" must be concise (e.g., "IIT Bombay", "Flipkart", "Python", "Voice AI").',
-    '- "source_snippet" MUST be an exact, verbatim substring copied character-for-character from the input text.',
-    "- Skip dates, GPAs, addresses, phone numbers, and generic filler.",
+    "- NEVER emit section headers (EDUCATION, EXPERIENCE, PROJECTS, SKILLS, ACHIEVEMENTS, PROFILE, CERTIFICATIONS) as facts.",
+    "- company: ONLY actual employers or organizations worked/interned at under [EXPERIENCE]. NEVER treat products or tools as companies (for example, 'Google Sheets', 'Google BigQuery', and 'GCP' are skills/tools, NOT the company 'Google'). NEVER emit job titles ('Intern', 'Trainee', 'Data Engineering Trainee', 'Engineer', 'Developer', 'Analyst') as companies.",
+    "- education: ONLY college/institution names and degree names from [EDUCATION]. Put Relevant Coursework under type 'skill', not 'education'.",
+    "- skill: concrete technologies, programming languages, frameworks, libraries, databases, cloud tools, or coursework only. NEVER emit generic words ('engineering', 'design', 'software engineering', 'development', 'systems', 'proficiency').",
+    "- project: concise project titles from [PROJECTS] or named projects built inside [EXPERIENCE]. NEVER emit bullet sentences or 'Languages: ...' lines as projects.",
+    '- "source_snippet" MUST be copied character-for-character from a line in the CV (without the [SECTION] tag prefix).',
     "",
-    "TEXT:",
+    "SECTION-LABELLED CV:",
     clipped,
   ].join("\n");
 }
 
 async function extractFactsWithOllama(
-  text: string,
+  rawText: string,
+  preprocessedText: string,
+  knownCompanies: string[],
   options: Required<Pick<ExtractFactsOptions, "ollamaUrl" | "model" | "timeoutMs">>
 ): Promise<ExtractedFact[] | null> {
   try {
     const endpoint = `${options.ollamaUrl.replace(/\/+$/, "")}/api/generate`;
+    const labelledText = formatSectionLabelledText(rawText);
     const response = await fetchWithTimeout(
       endpoint,
       {
@@ -735,10 +882,13 @@ async function extractFactsWithOllama(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           model: options.model,
-          prompt: buildExtractionPrompt(text),
+          prompt: buildExtractionPrompt(labelledText),
           format: "json",
           stream: false,
-          options: { temperature: 0 },
+          options: {
+            temperature: 0,
+            num_ctx: 4096,
+          },
         }),
       },
       options.timeoutMs
@@ -762,7 +912,12 @@ async function extractFactsWithOllama(
     const rawFacts = Array.isArray(parsed.data)
       ? parsed.data
       : parsed.data.facts;
-    const verified = filterVerifiedFacts(rawFacts, text);
+    const verified = filterVerifiedFacts(
+      rawFacts,
+      rawText,
+      preprocessedText,
+      knownCompanies
+    );
     return verified.length > 0 ? verified : null;
   } catch {
     return null;
@@ -1407,32 +1562,42 @@ export function extractFactsHeuristic(
   }
 
   collected.push(...deferredCoursework);
-  return filterVerifiedFacts(collected, text, preprocessed);
+  return filterVerifiedFacts(collected, text, preprocessed, vocabulary.companies);
 }
 
 export async function extractFactsWithMeta(
   text: string,
   options: ExtractFactsOptions = {}
 ): Promise<ExtractFactsWithMetaResult> {
+  const startMs = performance.now();
   if (!text || !text.trim()) {
-    return { facts: [], method: "empty" };
+    return { facts: [], method: "empty", durationMs: 0 };
   }
 
+  const preprocessed = preprocessCvText(text);
+  const vocabulary = options.vocabulary ?? loadDbVocabulary();
+
   if (!options.disableLlm) {
-    const llmFacts = await extractFactsWithOllama(text, {
-      ollamaUrl: options.ollamaUrl ?? OLLAMA_URL,
-      model: options.model ?? OLLAMA_MODEL,
-      timeoutMs: options.timeoutMs ?? OLLAMA_EXTRACT_TIMEOUT_MS,
-    });
+    const llmFacts = await extractFactsWithOllama(
+      text,
+      preprocessed,
+      vocabulary.companies,
+      {
+        ollamaUrl: options.ollamaUrl ?? OLLAMA_URL,
+        model: options.model ?? OLLAMA_MODEL,
+        timeoutMs: options.timeoutMs ?? OLLAMA_EXTRACT_TIMEOUT_MS,
+      }
+    );
 
     if (llmFacts && llmFacts.length > 0) {
-      return { facts: llmFacts, method: "ollama" };
+      const durationMs = Math.round(performance.now() - startMs);
+      return { facts: llmFacts, method: "ollama", durationMs };
     }
   }
 
-  const vocabulary = options.vocabulary ?? loadDbVocabulary();
   const heuristicFacts = extractFactsHeuristic(text, vocabulary);
-  return { facts: heuristicFacts, method: "heuristic" };
+  const durationMs = Math.round(performance.now() - startMs);
+  return { facts: heuristicFacts, method: "heuristic", durationMs };
 }
 
 export async function extractFacts(
