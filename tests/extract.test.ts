@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 import { sqlite } from "../db/index.ts";
+import { OLLAMA_EXTRACT_TIMEOUT_MS } from "../lib/config.ts";
 import {
   canonicalizeInstitution,
   extractFacts,
@@ -424,7 +425,8 @@ EatUp - Hyperlocal Food Delivery (Kotlin, Jetpack Compose), Bengaluru, India`;
     ]);
   });
 
-  it("applies header, fragment, product-company, and stopword filters to Ollama results and sets num_ctx 4096", async () => {
+  it("applies header, fragment, product-company, and stopword filters to Ollama results, scopes prompt to Skills/Experience/Projects with num_ctx 2048", async () => {
+    assert.equal(OLLAMA_EXTRACT_TIMEOUT_MS, 25_000);
     const originalFetch = globalThis.fetch;
     let capturedBody: {
       prompt?: string;
@@ -496,12 +498,48 @@ EatUp - Hyperlocal Food Delivery (Kotlin, Jetpack Compose), Bengaluru, India`;
       });
       assert.equal(result.method, "ollama");
       assert.equal(typeof result.durationMs, "number");
-      assert.equal(capturedBody.options?.num_ctx, 4096);
+      assert.equal(capturedBody.options?.num_ctx, 2048);
       assert.ok(capturedBody.prompt?.includes("[SECTION: EXPERIENCE]"));
-      assert.deepEqual(
-        result.facts.map((f) => `${f.type}:${f.value}`),
-        ["company:OkCredit", "skill:Kotlin"]
-      );
+      assert.ok(capturedBody.prompt?.includes("[SECTION: PROJECTS]"));
+      assert.ok(capturedBody.prompt?.includes("[SECTION: SKILLS]"));
+      assert.ok(!capturedBody.prompt?.includes("Final-year engineering student"));
+      assert.ok(!capturedBody.prompt?.includes("National Institute of Technology, Surathkal"));
+      assert.ok(!capturedBody.prompt?.includes("Winner at Campus AI Hackathon"));
+
+      const items = result.facts.map((f) => `${f.type}:${f.value}`);
+      assert.ok(items.includes("company:OkCredit"));
+      assert.ok(items.includes("skill:Kotlin"));
+      assert.ok(items.includes("education:NIT Surathkal"));
+      assert.ok(!items.includes("company:Google"));
+      assert.ok(!items.includes("company:Data Engineering Trainee"));
+      assert.ok(!items.includes("skill:software engineering"));
+      assert.ok(!items.includes("education:ACHIEVEMENTS"));
+      assert.ok(!items.includes("skill:proficiency."));
+      assert.ok(!items.includes("project:Languages: TypeScript, SQL"));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("returns parallel heuristic facts immediately when Ollama exceeds timeout", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = ((_url: string | URL | Request, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("too slow")), 2000);
+        init?.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      })) as typeof fetch;
+
+    try {
+      const result = await extractFactsWithMeta(sampleCvFixture, {
+        ollamaUrl: "http://mock-ollama.local",
+        timeoutMs: 25,
+      });
+      assert.equal(result.method, "heuristic");
+      assert.ok(result.durationMs < 500, `Expected quick timeout fallback, got ${result.durationMs}ms`);
+      assert.ok(result.facts.some((f) => f.type === "company" && f.value === "OkCredit"));
     } finally {
       globalThis.fetch = originalFetch;
     }

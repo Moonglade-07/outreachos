@@ -18,7 +18,11 @@ export const OLLAMA_URL =
 export const OLLAMA_MODEL =
   process.env.OLLAMA_MODEL?.trim() || "qwen2.5:3b";
 
-export const OLLAMA_EXTRACT_TIMEOUT_MS = 90_000;
+const parsedExtractTimeout = Number(process.env.OLLAMA_EXTRACT_TIMEOUT_MS);
+export const OLLAMA_EXTRACT_TIMEOUT_MS =
+  Number.isFinite(parsedExtractTimeout) && parsedExtractTimeout > 0
+    ? parsedExtractTimeout
+    : 25_000;
 
 export const VERIFIER_URL =
   process.env.VERIFIER_URL?.trim() || "http://127.0.0.1:8080";

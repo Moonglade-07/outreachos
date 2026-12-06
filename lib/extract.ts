@@ -6,7 +6,6 @@ import {
   OLLAMA_MODEL,
   OLLAMA_URL,
 } from "./config.ts";
-import { fetchWithTimeout } from "./http.ts";
 
 export interface ExtractedFact {
   type: FactType;
@@ -862,12 +861,23 @@ export function loadDbVocabulary(): DbVocabulary {
   };
 }
 
-export function formatSectionLabelledText(rawText: string): string {
+const DEFAULT_LLM_SECTIONS: ReadonlySet<CvSection> = new Set<CvSection>([
+  "skills",
+  "experience",
+  "projects",
+]);
+
+export function formatSectionLabelledText(
+  rawText: string,
+  allowedSections?: ReadonlySet<CvSection>
+): string {
   const preprocessed = preprocessCvText(rawText);
   if (!preprocessed) return "";
 
   const lines = preprocessed.split("\n");
   const output: string[] = [];
+  let activeSection: CvSection = "none";
+  let emittedHeading: CvSection | null = null;
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
@@ -875,8 +885,21 @@ export function formatSectionLabelledText(rawText: string): string {
 
     const heading = detectSectionHeading(line);
     if (heading) {
-      output.push(`[SECTION: ${heading.toUpperCase()}]`);
+      activeSection = heading;
+      if (!allowedSections || allowedSections.has(heading)) {
+        output.push(`[SECTION: ${heading.toUpperCase()}]`);
+        emittedHeading = heading;
+      }
       continue;
+    }
+
+    if (allowedSections && !allowedSections.has(activeSection)) {
+      continue;
+    }
+
+    if (emittedHeading !== activeSection && activeSection !== "none") {
+      output.push(`[SECTION: ${activeSection.toUpperCase()}]`);
+      emittedHeading = activeSection;
     }
 
     output.push(line);
@@ -888,19 +911,18 @@ export function formatSectionLabelledText(rawText: string): string {
 function buildExtractionPrompt(sectionLabelledText: string): string {
   const clipped = sectionLabelledText.slice(0, 6_000);
   return [
-    "Extract ONLY factual background items that explicitly appear in the section-labelled student CV below.",
+    "Extract ONLY factual background items that explicitly appear in the Skills, Experience, and Projects sections below.",
     "Do NOT invent, infer, or paraphrase anything outside the text.",
-    'Return valid JSON matching this exact schema: {"facts":[{"type":"education"|"company"|"skill"|"interest"|"project","value":"string","source_snippet":"exact verbatim substring from the CV line"}]}',
+    'Return valid JSON matching this exact schema: {"facts":[{"type":"company"|"skill"|"interest"|"project"|"coursework","value":"string","source_snippet":"exact verbatim substring from the CV line"}]}',
     "Strict rules:",
-    '- "type" must be one of: education, company, skill, interest, project.',
+    '- "type" must be one of: company, skill, interest, project, coursework.',
     "- NEVER emit section headers (EDUCATION, EXPERIENCE, PROJECTS, SKILLS, ACHIEVEMENTS, PROFILE, CERTIFICATIONS) as facts.",
-    "- company: ONLY actual employers or organizations worked/interned at under [EXPERIENCE]. NEVER treat products or tools as companies (for example, 'Google Sheets', 'Google BigQuery', and 'GCP' are skills/tools, NOT the company 'Google'). NEVER emit job titles ('Intern', 'Trainee', 'Data Engineering Trainee', 'Engineer', 'Developer', 'Analyst') as companies.",
-    "- education: ONLY college/institution names and degree names from [EDUCATION]. Put Relevant Coursework under type 'skill', not 'education'.",
-    "- skill: concrete technologies, programming languages, frameworks, libraries, databases, cloud tools, or coursework only. NEVER emit generic words ('engineering', 'design', 'software engineering', 'development', 'systems', 'proficiency').",
-    "- project: concise project titles from [PROJECTS] or named projects built inside [EXPERIENCE]. NEVER emit bullet sentences or 'Languages: ...' lines as projects.",
-    '- "source_snippet" MUST be copied character-for-character from a line in the CV (without the [SECTION] tag prefix).',
+    "- company: ONLY actual employers or organizations worked/interned at under [SECTION: EXPERIENCE]. NEVER treat products or tools as companies (for example, 'Google Sheets', 'Google BigQuery', and 'GCP' are skills/tools, NOT the company 'Google'). NEVER emit job titles ('Intern', 'Trainee', 'Data Engineering Trainee', 'Engineer', 'Developer', 'Analyst') as companies.",
+    "- skill: concrete technologies, programming languages, frameworks, libraries, databases, cloud tools only. NEVER emit generic words ('engineering', 'design', 'software engineering', 'development', 'systems', 'proficiency'). Put coursework subjects under 'coursework', not 'skill'.",
+    "- project: concise project titles from [SECTION: PROJECTS] or named projects built inside [SECTION: EXPERIENCE]. NEVER emit bullet sentences or 'Languages: ...' lines as projects.",
+    '- "source_snippet" MUST be copied character-for-character from a line in the CV.',
     "",
-    "SECTION-LABELLED CV:",
+    "CV EXCERPT:",
     clipped,
   ].join("\n");
 }
@@ -911,55 +933,76 @@ async function extractFactsWithOllama(
   knownCompanies: string[],
   options: Required<Pick<ExtractFactsOptions, "ollamaUrl" | "model" | "timeoutMs">>
 ): Promise<ExtractedFact[] | null> {
-  try {
-    const endpoint = `${options.ollamaUrl.replace(/\/+$/, "")}/api/generate`;
-    const labelledText = formatSectionLabelledText(rawText);
-    const response = await fetchWithTimeout(
-      endpoint,
-      {
+  const promptInput = formatSectionLabelledText(rawText, DEFAULT_LLM_SECTIONS);
+  if (!promptInput.trim()) {
+    return null;
+  }
+
+  const controller = new AbortController();
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+
+  const requestPromise = (async (): Promise<ExtractedFact[] | null> => {
+    try {
+      const endpoint = `${options.ollamaUrl.replace(/\/+$/, "")}/api/generate`;
+      const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           model: options.model,
-          prompt: buildExtractionPrompt(labelledText),
+          prompt: buildExtractionPrompt(promptInput),
           format: "json",
           stream: false,
           options: {
             temperature: 0,
-            num_ctx: 4096,
+            num_ctx: 2048,
           },
         }),
-      },
-      options.timeoutMs
-    );
+      });
 
-    if (!response.ok) {
+      if (!response.ok) {
+        return null;
+      }
+
+      const body = (await response.json()) as { response?: unknown };
+      if (typeof body.response !== "string" || !body.response.trim()) {
+        return null;
+      }
+
+      const parsedJson: unknown = JSON.parse(body.response);
+      const parsed = ollamaPayloadSchema.safeParse(parsedJson);
+      if (!parsed.success) {
+        return null;
+      }
+
+      const rawFacts = Array.isArray(parsed.data)
+        ? parsed.data
+        : parsed.data.facts;
+      const verified = filterVerifiedFacts(
+        rawFacts,
+        rawText,
+        preprocessedText,
+        knownCompanies
+      );
+      return verified.length > 0 ? verified : null;
+    } catch {
       return null;
     }
+  })();
 
-    const body = (await response.json()) as { response?: unknown };
-    if (typeof body.response !== "string" || !body.response.trim()) {
-      return null;
+  const timeoutPromise = new Promise<null>((resolve) => {
+    timerId = setTimeout(() => {
+      controller.abort();
+      resolve(null);
+    }, options.timeoutMs);
+  });
+
+  try {
+    return await Promise.race([requestPromise, timeoutPromise]);
+  } finally {
+    if (timerId !== undefined) {
+      clearTimeout(timerId);
     }
-
-    const parsedJson: unknown = JSON.parse(body.response);
-    const parsed = ollamaPayloadSchema.safeParse(parsedJson);
-    if (!parsed.success) {
-      return null;
-    }
-
-    const rawFacts = Array.isArray(parsed.data)
-      ? parsed.data
-      : parsed.data.facts;
-    const verified = filterVerifiedFacts(
-      rawFacts,
-      rawText,
-      preprocessedText,
-      knownCompanies
-    );
-    return verified.length > 0 ? verified : null;
-  } catch {
-    return null;
   }
 }
 
@@ -1733,25 +1776,39 @@ export async function extractFactsWithMeta(
   const preprocessed = preprocessCvText(text);
   const vocabulary = options.vocabulary ?? loadDbVocabulary();
 
+  const heuristicPromise = Promise.resolve().then(() =>
+    extractFactsHeuristic(text, vocabulary)
+  );
+
   if (!options.disableLlm) {
-    const llmFacts = await extractFactsWithOllama(
-      text,
-      preprocessed,
-      vocabulary.companies,
-      {
+    const [llmFacts, heuristicFacts] = await Promise.all([
+      extractFactsWithOllama(text, preprocessed, vocabulary.companies, {
         ollamaUrl: options.ollamaUrl ?? OLLAMA_URL,
         model: options.model ?? OLLAMA_MODEL,
         timeoutMs: options.timeoutMs ?? OLLAMA_EXTRACT_TIMEOUT_MS,
-      }
-    );
+      }),
+      heuristicPromise,
+    ]);
 
     if (llmFacts && llmFacts.length > 0) {
+      const hasEducation = llmFacts.some((f) => f.type === "education");
+      const merged = hasEducation
+        ? llmFacts
+        : deduplicateFacts([
+            ...heuristicFacts.filter(
+              (f) => f.type === "education" || f.type === "coursework"
+            ),
+            ...llmFacts,
+          ]);
       const durationMs = Math.round(performance.now() - startMs);
-      return { facts: llmFacts, method: "ollama", durationMs };
+      return { facts: merged, method: "ollama", durationMs };
     }
+
+    const durationMs = Math.round(performance.now() - startMs);
+    return { facts: heuristicFacts, method: "heuristic", durationMs };
   }
 
-  const heuristicFacts = extractFactsHeuristic(text, vocabulary);
+  const heuristicFacts = await heuristicPromise;
   const durationMs = Math.round(performance.now() - startMs);
   return { facts: heuristicFacts, method: "heuristic", durationMs };
 }
