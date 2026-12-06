@@ -1,6 +1,8 @@
 //! Trait-abstracted SMTP RCPT probe (never sending DATA).
 
 use crate::dns::BoxFuture;
+use rand::distributions::Alphanumeric;
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
@@ -234,6 +236,77 @@ where
     outcome
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CatchAllCheck {
+    pub catch_all: bool,
+    pub port_25_blocked: bool,
+    pub probe_email: String,
+    pub outcome: SmtpProbeOutcome,
+}
+
+/// Probes MX hosts in preference order; returns `Unreachable` only if every MX
+/// host fails to respond (e.g., port 25 blocked or all MX hosts timed out/refused).
+pub async fn probe_across_mx(
+    probe: &dyn SmtpProbe,
+    mx_hosts: &[String],
+    email: &str,
+) -> SmtpProbeOutcome {
+    if mx_hosts.is_empty() {
+        return SmtpProbeOutcome {
+            status: SmtpStatus::Unreachable,
+            mx_host: None,
+            code: None,
+            detail: Some("No MX hosts available".to_string()),
+        };
+    }
+
+    let mut last_unreachable = None;
+    for host in mx_hosts {
+        let outcome = probe.probe_rcpt(host, email).await;
+        if outcome.status != SmtpStatus::Unreachable {
+            return outcome;
+        }
+        last_unreachable = Some(outcome);
+    }
+
+    last_unreachable.unwrap_or(SmtpProbeOutcome {
+        status: SmtpStatus::Unreachable,
+        mx_host: mx_hosts.first().cloned(),
+        code: None,
+        detail: Some("All MX hosts were unreachable (port 25 may be blocked)".to_string()),
+    })
+}
+
+/// Generates a random nonexistent local-part for catch-all detection.
+pub fn random_nonsense_email(domain: &str) -> String {
+    let token: String = rand::thread_rng()
+        .sample_iter(&Alphanumeric)
+        .take(16)
+        .map(|b| (b as char).to_ascii_lowercase())
+        .collect();
+    format!("outreachos-nonexistent-{token}@{domain}")
+}
+
+/// Detects whether a domain accepts random nonexistent mailboxes (`catch_all`)
+/// or whether all MX hosts are unreachable on port 25 (`port_25_blocked`).
+pub async fn detect_catch_all(
+    probe: &dyn SmtpProbe,
+    mx_hosts: &[String],
+    domain: &str,
+) -> CatchAllCheck {
+    let probe_email = random_nonsense_email(domain);
+    let outcome = probe_across_mx(probe, mx_hosts, &probe_email).await;
+    let catch_all = outcome.status == SmtpStatus::Accepted;
+    let port_25_blocked = outcome.status == SmtpStatus::Unreachable;
+
+    CatchAllCheck {
+        catch_all,
+        port_25_blocked,
+        probe_email,
+        outcome,
+    }
+}
+
 fn unreachable_io(mx_host: &str, stage: &str, err: std::io::Error) -> SmtpProbeOutcome {
     SmtpProbeOutcome {
         status: SmtpStatus::Unreachable,
@@ -432,5 +505,95 @@ mod tests {
 
         assert_eq!(outcome.status, SmtpStatus::Unreachable);
         assert_eq!(outcome.code, None);
+    }
+
+    struct ScriptedSmtpProbe {
+        responses: std::collections::HashMap<(String, String), SmtpProbeOutcome>,
+        fallback_by_host: std::collections::HashMap<String, SmtpProbeOutcome>,
+    }
+
+    impl SmtpProbe for ScriptedSmtpProbe {
+        fn probe_rcpt<'a>(
+            &'a self,
+            mx_host: &'a str,
+            email: &'a str,
+        ) -> BoxFuture<'a, SmtpProbeOutcome> {
+            Box::pin(async move {
+                if let Some(exact) = self
+                    .responses
+                    .get(&(mx_host.to_string(), email.to_string()))
+                {
+                    return exact.clone();
+                }
+                if let Some(host_resp) = self.fallback_by_host.get(mx_host) {
+                    return host_resp.clone();
+                }
+                SmtpProbeOutcome {
+                    status: SmtpStatus::Unreachable,
+                    mx_host: Some(mx_host.to_string()),
+                    code: None,
+                    detail: Some("Connection refused".to_string()),
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn detects_catch_all_when_nonsense_address_is_accepted() {
+        let mut probe = ScriptedSmtpProbe {
+            responses: std::collections::HashMap::new(),
+            fallback_by_host: std::collections::HashMap::new(),
+        };
+        probe.fallback_by_host.insert(
+            "mx1.example.com".to_string(),
+            SmtpProbeOutcome {
+                status: SmtpStatus::Accepted,
+                mx_host: Some("mx1.example.com".to_string()),
+                code: Some(250),
+                detail: Some("2.1.5 OK".to_string()),
+            },
+        );
+
+        let check = detect_catch_all(&probe, &["mx1.example.com".to_string()], "example.com").await;
+        assert!(check.catch_all);
+        assert!(!check.port_25_blocked);
+        assert!(check.probe_email.ends_with("@example.com"));
+    }
+
+    #[tokio::test]
+    async fn detects_port_25_blocked_when_all_mx_unreachable() {
+        let probe = ScriptedSmtpProbe {
+            responses: std::collections::HashMap::new(),
+            fallback_by_host: std::collections::HashMap::new(),
+        };
+        let hosts = vec!["mx1.example.com".to_string(), "mx2.example.com".to_string()];
+
+        let check = detect_catch_all(&probe, &hosts, "example.com").await;
+        assert!(!check.catch_all);
+        assert!(check.port_25_blocked);
+        assert_eq!(check.outcome.status, SmtpStatus::Unreachable);
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_secondary_mx_if_primary_is_unreachable() {
+        let mut probe = ScriptedSmtpProbe {
+            responses: std::collections::HashMap::new(),
+            fallback_by_host: std::collections::HashMap::new(),
+        };
+        probe.fallback_by_host.insert(
+            "mx2.example.com".to_string(),
+            SmtpProbeOutcome {
+                status: SmtpStatus::Rejected,
+                mx_host: Some("mx2.example.com".to_string()),
+                code: Some(550),
+                detail: Some("5.1.1 No such user".to_string()),
+            },
+        );
+
+        let hosts = vec!["mx1.example.com".to_string(), "mx2.example.com".to_string()];
+        let check = detect_catch_all(&probe, &hosts, "example.com").await;
+        assert!(!check.catch_all);
+        assert!(!check.port_25_blocked);
+        assert_eq!(check.outcome.status, SmtpStatus::Rejected);
     }
 }
