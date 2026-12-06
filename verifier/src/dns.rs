@@ -11,7 +11,7 @@ use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 pub const DNS_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(300);
@@ -84,7 +84,7 @@ impl HickoryDnsBackend {
     pub fn new() -> Self {
         let mut opts = ResolverOpts::default();
         opts.timeout = Duration::from_secs(2);
-        opts.attempts = 1;
+        opts.attempts = 2;
         opts.num_concurrent_reqs = 2;
 
         let config = match read_system_conf() {
@@ -102,6 +102,14 @@ impl HickoryDnsBackend {
                 if filtered.is_empty() {
                     ResolverConfig::default()
                 } else {
+                    for backup in ResolverConfig::default().name_servers() {
+                        if !filtered
+                            .iter()
+                            .any(|existing| existing.socket_addr == backup.socket_addr)
+                        {
+                            filtered.push(backup.clone());
+                        }
+                    }
                     ResolverConfig::from_parts(
                         sys_cfg.domain().cloned(),
                         sys_cfg.search().to_vec(),
@@ -179,6 +187,7 @@ struct CacheEntry {
 pub struct DnsResolver {
     backend: Arc<dyn DnsBackend>,
     cache: RwLock<HashMap<String, CacheEntry>>,
+    in_flight: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     ttl: Duration,
     timeout: Duration,
 }
@@ -192,6 +201,7 @@ impl DnsResolver {
         Self {
             backend,
             cache: RwLock::new(HashMap::new()),
+            in_flight: Mutex::new(HashMap::new()),
             ttl: DEFAULT_CACHE_TTL,
             timeout: DNS_TIMEOUT,
         }
@@ -202,9 +212,18 @@ impl DnsResolver {
         Self {
             backend,
             cache: RwLock::new(HashMap::new()),
+            in_flight: Mutex::new(HashMap::new()),
             ttl: DEFAULT_CACHE_TTL,
             timeout,
         }
+    }
+
+    async fn domain_lock(&self, domain: &str) -> Arc<Mutex<()>> {
+        let mut guard = self.in_flight.lock().await;
+        guard
+            .entry(domain.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
     }
 
     pub async fn resolve(&self, raw_domain: &str) -> DnsLookupResult {
@@ -230,32 +249,53 @@ impl DnsResolver {
             }
         }
 
-        let fresh = match tokio::time::timeout(self.timeout, self.resolve_uncached(&domain)).await {
-            Ok(res) => res,
-            Err(_) => DnsLookupResult {
-                domain: domain.clone(),
-                status: MxStatus::InvalidDomain,
-                mx_hosts: Vec::new(),
-                from_cache: false,
-                note: Some(format!(
-                    "DNS lookup timed out after {}s",
-                    self.timeout.as_secs()
-                )),
-            },
-        };
+        // Single-flight lock prevents duplicate cold DNS queries for the same domain.
+        let lock = self.domain_lock(&domain).await;
+        let _flight_guard = lock.lock().await;
 
-        let mut guard = self.cache.write().await;
-        guard.insert(
-            domain,
-            CacheEntry {
-                result: fresh.clone(),
-                inserted_at: Instant::now(),
-            },
-        );
+        {
+            let guard = self.cache.read().await;
+            if let Some(entry) = guard.get(&domain) {
+                if entry.inserted_at.elapsed() < self.ttl {
+                    let mut cached = entry.result.clone();
+                    cached.from_cache = true;
+                    return cached;
+                }
+            }
+        }
+
+        let (fresh, cacheable) =
+            match tokio::time::timeout(self.timeout, self.resolve_uncached(&domain)).await {
+                Ok((res, should_cache)) => (res, should_cache),
+                Err(_) => (
+                    DnsLookupResult {
+                        domain: domain.clone(),
+                        status: MxStatus::InvalidDomain,
+                        mx_hosts: Vec::new(),
+                        from_cache: false,
+                        note: Some(format!(
+                            "DNS lookup timed out after {}s",
+                            self.timeout.as_secs()
+                        )),
+                    },
+                    false,
+                ),
+            };
+
+        if cacheable {
+            let mut guard = self.cache.write().await;
+            guard.insert(
+                domain,
+                CacheEntry {
+                    result: fresh.clone(),
+                    inserted_at: Instant::now(),
+                },
+            );
+        }
         fresh
     }
 
-    async fn resolve_uncached(&self, domain: &str) -> DnsLookupResult {
+    async fn resolve_uncached(&self, domain: &str) -> (DnsLookupResult, bool) {
         match self.backend.lookup_mx(domain).await {
             RawDnsOutcome::MxRecords(mut records) => {
                 records.sort_by_key(|(pref, _)| *pref);
@@ -279,54 +319,73 @@ impl DnsResolver {
                     } else {
                         "No usable MX hosts returned"
                     };
-                    return DnsLookupResult {
-                        domain: domain.to_string(),
-                        status: MxStatus::InvalidDomain,
-                        mx_hosts,
-                        from_cache: false,
-                        note: Some(note.to_string()),
-                    };
+                    return (
+                        DnsLookupResult {
+                            domain: domain.to_string(),
+                            status: MxStatus::InvalidDomain,
+                            mx_hosts,
+                            from_cache: false,
+                            note: Some(note.to_string()),
+                        },
+                        true,
+                    );
                 }
 
-                DnsLookupResult {
-                    domain: domain.to_string(),
-                    status: MxStatus::Valid,
-                    mx_hosts,
-                    from_cache: false,
-                    note: None,
-                }
+                (
+                    DnsLookupResult {
+                        domain: domain.to_string(),
+                        status: MxStatus::Valid,
+                        mx_hosts,
+                        from_cache: false,
+                        note: None,
+                    },
+                    true,
+                )
             }
             RawDnsOutcome::NoMx => self.a_record_fallback(domain, None).await,
             RawDnsOutcome::LookupError(err) => self.a_record_fallback(domain, Some(err)).await,
         }
     }
 
-    async fn a_record_fallback(&self, domain: &str, mx_err: Option<String>) -> DnsLookupResult {
+    async fn a_record_fallback(
+        &self,
+        domain: &str,
+        mx_err: Option<String>,
+    ) -> (DnsLookupResult, bool) {
         match self.backend.lookup_a(domain).await {
-            RawARecordOutcome::HasA => DnsLookupResult {
-                domain: domain.to_string(),
-                status: MxStatus::NoMxAFallback,
-                mx_hosts: vec![domain.to_string()],
-                from_cache: false,
-                note: Some("No MX record; falling back to A record per RFC 5321".to_string()),
-            },
-            RawARecordOutcome::NoA => DnsLookupResult {
-                domain: domain.to_string(),
-                status: MxStatus::InvalidDomain,
-                mx_hosts: Vec::new(),
-                from_cache: false,
-                note: Some("No MX or A record found".to_string()),
-            },
-            RawARecordOutcome::LookupError(a_err) => DnsLookupResult {
-                domain: domain.to_string(),
-                status: MxStatus::InvalidDomain,
-                mx_hosts: Vec::new(),
-                from_cache: false,
-                note: Some(match mx_err {
-                    Some(m) => format!("DNS lookup failed (MX: {m}; A: {a_err})"),
-                    None => format!("A-record fallback lookup failed: {a_err}"),
-                }),
-            },
+            RawARecordOutcome::HasA => (
+                DnsLookupResult {
+                    domain: domain.to_string(),
+                    status: MxStatus::NoMxAFallback,
+                    mx_hosts: vec![domain.to_string()],
+                    from_cache: false,
+                    note: Some("No MX record; falling back to A record per RFC 5321".to_string()),
+                },
+                true,
+            ),
+            RawARecordOutcome::NoA => (
+                DnsLookupResult {
+                    domain: domain.to_string(),
+                    status: MxStatus::InvalidDomain,
+                    mx_hosts: Vec::new(),
+                    from_cache: false,
+                    note: Some("No MX or A record found".to_string()),
+                },
+                mx_err.is_none(),
+            ),
+            RawARecordOutcome::LookupError(a_err) => (
+                DnsLookupResult {
+                    domain: domain.to_string(),
+                    status: MxStatus::InvalidDomain,
+                    mx_hosts: Vec::new(),
+                    from_cache: false,
+                    note: Some(match mx_err {
+                        Some(m) => format!("DNS lookup failed (MX: {m}; A: {a_err})"),
+                        None => format!("A-record fallback lookup failed: {a_err}"),
+                    }),
+                },
+                false,
+            ),
         }
     }
 }
