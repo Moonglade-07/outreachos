@@ -2,34 +2,15 @@
 
 import * as React from "react";
 import {
-  DndContext,
-  DragOverlay,
-  KeyboardSensor,
-  PointerSensor,
-  closestCorners,
-  useDroppable,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-  type DragStartEvent,
-} from "@dnd-kit/core";
-import {
-  SortableContext,
-  sortableKeyboardCoordinates,
-  useSortable,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
-import {
   AlertCircle,
   ArrowUpDown,
-  Clock,
   ExternalLink,
   Inbox,
   LayoutGrid,
   Table2,
   X,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import useSWR from "swr";
 import { Badge } from "@/components/ui/badge";
@@ -45,7 +26,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import type { OutreachStatus } from "@/db/schema";
-import { useFocusTrap } from "@/lib/use-focus-trap";
 import type { TrackerBoardPayload, TrackerRowItem } from "@/lib/tracker";
 import {
   computeTrackerStats,
@@ -53,28 +33,54 @@ import {
   isFollowupOverdue,
   type TrackerColumnKey,
 } from "@/lib/tracker-utils";
+import {
+  TRACKER_COLUMNS,
+  TRACKER_STATUS_OPTIONS,
+  formatTrackerShortDate,
+  truncateTrackerNote,
+} from "@/lib/tracker-view";
+import { useFocusTrap } from "@/lib/use-focus-trap";
+
+function TrackerBoardLoadingSkeleton() {
+  return (
+    <div className="-mx-2 overflow-x-auto px-2 pb-2">
+      <div className="flex min-w-max gap-4 lg:grid lg:min-w-0 lg:grid-cols-5">
+        {TRACKER_COLUMNS.map((col) => (
+          <div
+            key={col.key}
+            className="w-[280px] shrink-0 space-y-3 rounded-lg border border-border bg-muted/35 p-3 lg:w-auto lg:shrink"
+          >
+            <Skeleton className="h-5 w-24" />
+            <Skeleton className="h-24 w-full" />
+            <Skeleton className="h-24 w-full" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const TrackerDndBoard = dynamic(
+  () =>
+    import("@/components/tracker/tracker-dnd-board").then(
+      (mod) => mod.TrackerDndBoard
+    ),
+  {
+    ssr: false,
+    loading: () => <TrackerBoardLoadingSkeleton />,
+  }
+);
 
 interface TrackerClientProps {
   initialData: TrackerBoardPayload;
 }
 
-const COLUMNS: Array<{ key: TrackerColumnKey; label: string }> = [
-  { key: "drafted", label: "Drafted" },
-  { key: "sent_test", label: "Sent (test)" },
-  { key: "replied", label: "Replied" },
-  { key: "followup", label: "Follow-up due" },
-  { key: "closed", label: "Closed" },
-];
-
-const STATUS_OPTIONS: Array<{ value: OutreachStatus; label: string }> = [
-  { value: "drafted", label: "Drafted" },
-  { value: "sent_test", label: "Sent (test)" },
-  { value: "replied", label: "Replied" },
-  { value: "followup", label: "Follow-up due" },
-  { value: "closed", label: "Closed" },
-];
-
-type SortField = "founderName" | "startupName" | "status" | "matchScore" | "updatedAt";
+type SortField =
+  | "founderName"
+  | "startupName"
+  | "status"
+  | "matchScore"
+  | "updatedAt";
 
 async function fetchTracker(url: string): Promise<TrackerBoardPayload> {
   const res = await fetch(url);
@@ -82,206 +88,6 @@ async function fetchTracker(url: string): Promise<TrackerBoardPayload> {
     throw new Error("Failed to load outreach tracker.");
   }
   return (await res.json()) as TrackerBoardPayload;
-}
-
-function formatShortDate(iso: string | null): string {
-  if (!iso) return "—";
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return "—";
-  return parsed.toLocaleDateString("en-IN", {
-    day: "numeric",
-    month: "short",
-  });
-}
-
-function truncateNote(notes: string | null): string {
-  if (!notes?.trim()) return "No notes yet";
-  const clean = notes.replace(/\s+/g, " ").trim();
-  return clean.length > 72 ? `${clean.slice(0, 72)}...` : clean;
-}
-
-interface SortableTrackerCardProps {
-  item: TrackerRowItem;
-  columnKey: TrackerColumnKey;
-  overdue: boolean;
-  onOpen: (item: TrackerRowItem) => void;
-  onStatusChange: (itemId: number, nextStatus: OutreachStatus) => void;
-}
-
-function SortableTrackerCard({
-  item,
-  columnKey,
-  overdue,
-  onOpen,
-  onStatusChange,
-}: SortableTrackerCardProps) {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({
-    id: String(item.id),
-    data: { column: columnKey },
-  });
-
-  const style: React.CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.45 : 1,
-  };
-
-  return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      {...attributes}
-      {...listeners}
-      role="button"
-      tabIndex={0}
-      onClick={() => onOpen(item)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onOpen(item);
-        }
-      }}
-      className="cursor-grab rounded-lg border border-border bg-card p-3 shadow-sm transition-colors hover:border-primary/40 hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-foreground">
-            {item.founderName}
-          </p>
-          <p className="truncate text-xs text-muted-foreground">
-            {item.startupName}
-          </p>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1">
-          {item.isDemo && (
-            <Badge variant="outline" className="text-[10px]">
-              demo
-            </Badge>
-          )}
-          {overdue && (
-            <Badge
-              variant="outline"
-              className="border-warning/60 bg-warning/15 text-[10px] text-warning"
-            >
-              Overdue
-            </Badge>
-          )}
-        </div>
-      </div>
-
-      <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">
-        {truncateNote(item.notes)}
-      </p>
-
-      <div className="mt-3 flex items-center justify-between gap-2 border-t pt-2">
-        <span className="flex items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
-          <Clock className="h-3 w-3" />
-          {formatShortDate(item.sentAt ?? item.updatedAt)}
-        </span>
-
-        <select
-          aria-label={`Change status for ${item.founderName}`}
-          value={item.status}
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => e.stopPropagation()}
-          onKeyDown={(e) => e.stopPropagation()}
-          onChange={(e) =>
-            onStatusChange(item.id, e.target.value as OutreachStatus)
-          }
-          className="h-7 rounded border border-input bg-background px-1.5 text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {STATUS_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {(columnKey === "sent_test" || columnKey === "followup") && (
-        <div className="mt-2 flex justify-end">
-          <Link
-            href={`/drafts/${item.founderId}?followup=1`}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            className="inline-flex h-7 items-center rounded-md border border-input bg-background px-2.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
-          >
-            Draft follow-up
-          </Link>
-        </div>
-      )}
-    </div>
-  );
-}
-
-interface DroppableColumnProps {
-  columnKey: TrackerColumnKey;
-  label: string;
-  items: TrackerRowItem[];
-  onOpen: (item: TrackerRowItem) => void;
-  onStatusChange: (itemId: number, nextStatus: OutreachStatus) => void;
-}
-
-function DroppableColumn({
-  columnKey,
-  label,
-  items,
-  onOpen,
-  onStatusChange,
-}: DroppableColumnProps) {
-  const { setNodeRef, isOver } = useDroppable({
-    id: columnKey,
-    data: { column: columnKey },
-  });
-
-  return (
-    <div
-      ref={setNodeRef}
-      className={`flex min-h-[280px] w-[280px] shrink-0 flex-col rounded-lg border p-3 transition-colors lg:w-auto lg:shrink ${
-        isOver
-          ? "border-primary bg-primary/5"
-          : "border-border bg-muted/35"
-      }`}
-    >
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-foreground">{label}</h2>
-        <Badge variant="secondary" className="tabular-nums text-xs">
-          {items.length}
-        </Badge>
-      </div>
-
-      <SortableContext
-        items={items.map((item) => String(item.id))}
-        strategy={verticalListSortingStrategy}
-      >
-        <div className="flex flex-1 flex-col gap-2.5">
-          {items.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-border/70 p-4 text-center text-xs text-muted-foreground">
-              Drop card here
-            </div>
-          ) : (
-            items.map((item) => (
-              <SortableTrackerCard
-                key={item.id}
-                item={item}
-                columnKey={columnKey}
-                overdue={isFollowupOverdue(item)}
-                onOpen={onOpen}
-                onStatusChange={onStatusChange}
-              />
-            ))
-          )}
-        </div>
-      </SortableContext>
-    </div>
-  );
 }
 
 export function TrackerClient({ initialData }: TrackerClientProps) {
@@ -300,10 +106,11 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
   const [sortField, setSortField] = React.useState<SortField>("updatedAt");
   const [sortAsc, setSortAsc] = React.useState(false);
 
-  const [activeDragId, setActiveDragId] = React.useState<string | null>(null);
   const [selectedId, setSelectedId] = React.useState<number | null>(null);
   const [noteDraft, setNoteDraft] = React.useState("");
-  const [savingNote, setSavingNote] = React.useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [savingNote, setSavingNote] = React.useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
   const [actionError, setActionError] = React.useState<string | null>(null);
   const [loadingDemo, setLoadingDemo] = React.useState(false);
 
@@ -313,11 +120,6 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
   );
   const sidePanelRef = React.useRef<HTMLElement | null>(null);
   const closePanelBtnRef = React.useRef<HTMLButtonElement | null>(null);
-
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
-  );
 
   const items = React.useMemo(() => data?.items ?? [], [data]);
   const stats = React.useMemo(() => computeTrackerStats(items), [items]);
@@ -546,38 +348,6 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
     }, 450);
   }
 
-  function resolveTargetColumn(overId: string): TrackerColumnKey | null {
-    if (COLUMNS.some((col) => col.key === overId)) {
-      return overId as TrackerColumnKey;
-    }
-    const numericId = Number.parseInt(overId, 10);
-    if (!Number.isFinite(numericId)) return null;
-    const match = items.find((item) => item.id === numericId);
-    return match ? getTrackerColumn(match) : null;
-  }
-
-  function handleDragStart(event: DragStartEvent) {
-    setActiveDragId(String(event.active.id));
-  }
-
-  function handleDragEnd(event: DragEndEvent) {
-    setActiveDragId(null);
-    const { active, over } = event;
-    if (!over) return;
-
-    const draggedId = Number.parseInt(String(active.id), 10);
-    const draggedItem = items.find((i) => i.id === draggedId);
-    if (!draggedItem) return;
-
-    const targetCol = resolveTargetColumn(String(over.id));
-    if (!targetCol) return;
-
-    const currentCol = getTrackerColumn(draggedItem);
-    if (targetCol === currentCol) return;
-
-    handleStatusChange(draggedItem.id, targetCol as OutreachStatus);
-  }
-
   function toggleSort(field: SortField) {
     if (sortField === field) {
       setSortAsc((prev) => !prev);
@@ -586,14 +356,6 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
       setSortAsc(field === "founderName" || field === "startupName");
     }
   }
-
-  const activeDragItem = React.useMemo(
-    () =>
-      activeDragId
-        ? items.find((item) => String(item.id) === activeDragId) ?? null
-        : null,
-    [activeDragId, items]
-  );
 
   return (
     <div className="space-y-6">
@@ -623,7 +385,7 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
               variant={viewMode === "board" ? "secondary" : "ghost"}
               onClick={() => setViewMode("board")}
             >
-              <LayoutGrid className="h-4 w-4" />
+              <LayoutGrid className="h-4 w-4" aria-hidden="true" />
               Board
             </Button>
             <Button
@@ -632,7 +394,7 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
               variant={viewMode === "table" ? "secondary" : "ghost"}
               onClick={() => setViewMode("table")}
             >
-              <Table2 className="h-4 w-4" />
+              <Table2 className="h-4 w-4" aria-hidden="true" />
               Table
             </Button>
           </div>
@@ -664,7 +426,7 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive"
         >
           <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0" />
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Failed to load outreach tracker.</span>
           </div>
           <Button
@@ -688,23 +450,12 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
       )}
 
       {isLoading && !data ? (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
-          {COLUMNS.map((col) => (
-            <div
-              key={col.key}
-              className="space-y-3 rounded-lg border border-border bg-muted/35 p-3"
-            >
-              <Skeleton className="h-5 w-24" />
-              <Skeleton className="h-24 w-full" />
-              <Skeleton className="h-24 w-full" />
-            </div>
-          ))}
-        </div>
+        <TrackerBoardLoadingSkeleton />
       ) : items.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center gap-4 py-14 text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted">
-              <Inbox className="h-5 w-5 text-muted-foreground" />
+              <Inbox className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
             </div>
             <div className="space-y-1">
               <p className="text-sm font-medium text-foreground">
@@ -732,40 +483,12 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
           </CardContent>
         </Card>
       ) : viewMode === "board" ? (
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCorners}
-          onDragStart={handleDragStart}
-          onDragEnd={handleDragEnd}
-        >
-          <div className="-mx-2 overflow-x-auto px-2 pb-2">
-            <div className="flex min-w-max gap-4 lg:grid lg:min-w-0 lg:grid-cols-5">
-              {COLUMNS.map((col) => (
-                <DroppableColumn
-                  key={col.key}
-                  columnKey={col.key}
-                  label={col.label}
-                  items={columnsMap[col.key]}
-                  onOpen={(item) => setSelectedId(item.id)}
-                  onStatusChange={handleStatusChange}
-                />
-              ))}
-            </div>
-          </div>
-
-          <DragOverlay>
-            {activeDragItem ? (
-              <div className="w-56 rounded-lg border border-primary bg-card p-3 shadow-lg">
-                <p className="text-sm font-semibold">
-                  {activeDragItem.founderName}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {activeDragItem.startupName}
-                </p>
-              </div>
-            ) : null}
-          </DragOverlay>
-        </DndContext>
+        <TrackerDndBoard
+          items={items}
+          columnsMap={columnsMap}
+          onOpen={(item) => setSelectedId(item.id)}
+          onStatusChange={handleStatusChange}
+        />
       ) : (
         <Card>
           <CardContent className="overflow-x-auto p-0">
@@ -776,45 +499,46 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
                     <button
                       type="button"
                       onClick={() => toggleSort("founderName")}
-                      className="inline-flex items-center gap-1 font-medium hover:text-foreground"
+                      className="inline-flex items-center gap-1 rounded font-medium hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      Founder <ArrowUpDown className="h-3 w-3" />
+                      Founder <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
                     </button>
                   </th>
                   <th className="px-4 py-3">
                     <button
                       type="button"
                       onClick={() => toggleSort("startupName")}
-                      className="inline-flex items-center gap-1 font-medium hover:text-foreground"
+                      className="inline-flex items-center gap-1 rounded font-medium hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      Startup <ArrowUpDown className="h-3 w-3" />
+                      Startup <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
                     </button>
                   </th>
                   <th className="px-4 py-3">
                     <button
                       type="button"
                       onClick={() => toggleSort("status")}
-                      className="inline-flex items-center gap-1 font-medium hover:text-foreground"
+                      className="inline-flex items-center gap-1 rounded font-medium hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      Status <ArrowUpDown className="h-3 w-3" />
+                      Status <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
                     </button>
                   </th>
                   <th className="px-4 py-3">
                     <button
                       type="button"
                       onClick={() => toggleSort("matchScore")}
-                      className="inline-flex items-center gap-1 font-medium hover:text-foreground"
+                      className="inline-flex items-center gap-1 rounded font-medium hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      Score <ArrowUpDown className="h-3 w-3" />
+                      Score <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
                     </button>
                   </th>
                   <th className="px-4 py-3">
                     <button
                       type="button"
                       onClick={() => toggleSort("updatedAt")}
-                      className="inline-flex items-center gap-1 font-medium hover:text-foreground"
+                      className="inline-flex items-center gap-1 rounded font-medium hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      Last updated <ArrowUpDown className="h-3 w-3" />
+                      Last updated{" "}
+                      <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
                     </button>
                   </th>
                   <th className="px-4 py-3">Notes</th>
@@ -862,9 +586,9 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
                                 e.target.value as OutreachStatus
                               )
                             }
-                            className="h-8 rounded border border-input bg-background px-2 text-xs"
+                            className="h-8 rounded border border-input bg-background px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
-                            {STATUS_OPTIONS.map((opt) => (
+                            {TRACKER_STATUS_OPTIONS.map((opt) => (
                               <option key={opt.value} value={opt.value}>
                                 {opt.label}
                               </option>
@@ -886,10 +610,10 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
                           : "—"}
                       </td>
                       <td className="px-4 py-3 tabular-nums text-muted-foreground">
-                        {formatShortDate(item.sentAt ?? item.updatedAt)}
+                        {formatTrackerShortDate(item.sentAt ?? item.updatedAt)}
                       </td>
                       <td className="max-w-xs truncate px-4 py-3 text-xs text-muted-foreground">
-                        {truncateNote(item.notes)}
+                        {truncateTrackerNote(item.notes)}
                       </td>
                     </tr>
                   );
@@ -936,7 +660,9 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
                   )}
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {selectedItem.founderRole ? `${selectedItem.founderRole} at ` : ""}
+                  {selectedItem.founderRole
+                    ? `${selectedItem.founderRole} at `
+                    : ""}
                   {selectedItem.startupName}
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
@@ -947,16 +673,16 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
                   )}
                   <Link
                     href={`/people/${selectedItem.founderId}`}
-                    className="inline-flex items-center gap-1 text-primary hover:underline"
+                    className="inline-flex items-center gap-1 rounded text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     Founder profile
-                    <ExternalLink className="h-3 w-3" />
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
                   </Link>
                   {(getTrackerColumn(selectedItem) === "sent_test" ||
                     getTrackerColumn(selectedItem) === "followup") && (
                     <Link
                       href={`/drafts/${selectedItem.founderId}?followup=1`}
-                      className="inline-flex h-7 items-center rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted"
+                      className="inline-flex h-7 items-center rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       Draft follow-up
                     </Link>
@@ -993,9 +719,9 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
                       e.target.value as OutreachStatus
                     )
                   }
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  {STATUS_OPTIONS.map((opt) => (
+                  {TRACKER_STATUS_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.label}
                     </option>

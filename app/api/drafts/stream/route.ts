@@ -6,6 +6,7 @@ import { founders, users } from "@/db/schema";
 import { generateDraft } from "@/lib/draft";
 import { draftToneSchema } from "@/lib/draft-types";
 import { getOrCreateUser } from "@/lib/session";
+import { logApiTiming } from "@/lib/timing";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,7 @@ function formatSseEvent(eventName: string, payload: unknown): string {
 }
 
 export async function POST(request: Request) {
+  const startedMs = performance.now();
   let body: unknown;
   try {
     body = await request.json();
@@ -116,6 +118,11 @@ export async function POST(request: Request) {
           });
         }
       } finally {
+        logApiTiming(
+          "POST /api/drafts/stream",
+          startedMs,
+          `founderId=${founderId} mode=${mode} followup=${followup}`
+        );
         request.signal.removeEventListener("abort", onRequestAbort);
         if (!closed) {
           closed = true;

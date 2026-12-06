@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { OUTREACH_STATUSES } from "@/db/schema";
 import { getSessionUser } from "@/lib/session";
+import { logApiTiming } from "@/lib/timing";
 import { getTrackerBoardPayload, updateOutreachEntry } from "@/lib/tracker";
 
 export const dynamic = "force-dynamic";
@@ -17,12 +18,15 @@ const patchOutreachSchema = z
   });
 
 export async function GET() {
+  const startedMs = performance.now();
   const user = await getSessionUser();
   const payload = getTrackerBoardPayload(user?.id ?? null);
+  logApiTiming("GET /api/outreach", startedMs, `items=${payload.items.length}`);
   return NextResponse.json(payload);
 }
 
 export async function PATCH(request: Request) {
+  const startedMs = performance.now();
   const user = await getSessionUser();
   if (!user) {
     return NextResponse.json(
@@ -54,5 +58,6 @@ export async function PATCH(request: Request) {
     );
   }
 
+  logApiTiming("PATCH /api/outreach", startedMs, `id=${updated.id}`);
   return NextResponse.json({ item: updated });
 }

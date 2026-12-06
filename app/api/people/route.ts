@@ -6,6 +6,7 @@ import {
   MAX_PEOPLE_PAGE_SIZE,
 } from "@/lib/people";
 import { getSessionUser } from "@/lib/session";
+import { logApiTiming } from "@/lib/timing";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +30,7 @@ const peopleParamsSchema = z.object({
 });
 
 export async function GET(request: Request) {
+  const startedMs = performance.now();
   const { searchParams } = new URL(request.url);
 
   const rawParams = {
@@ -51,5 +53,10 @@ export async function GET(request: Request) {
 
   const user = await getSessionUser();
   const payload = await getRankedPeoplePage(user?.id ?? null, parsed.data);
+  logApiTiming(
+    "GET /api/people",
+    startedMs,
+    `total=${payload.total} page=${payload.page}`
+  );
   return NextResponse.json(payload);
 }
