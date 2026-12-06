@@ -15,6 +15,7 @@ import {
 import { Input } from "@/components/ui/input";
 import type { FactType } from "@/db/schema";
 import type { ExtractedFact } from "@/lib/extract";
+import { buildInterestSuggestions } from "@/lib/interests";
 
 export const REVIEW_FACT_TYPES = [
   "education",
@@ -28,6 +29,7 @@ export type ReviewFactType = Exclude<FactType, "coursework">;
 interface FactReviewProps {
   facts: ExtractedFact[];
   onFactsChange: (nextFacts: ExtractedFact[]) => void;
+  startupSectors?: string[];
   onSaved?: (savedCount: number) => void;
   extractionMethod?: "ollama" | "heuristic" | null;
   extractionDurationMs?: number | null;
@@ -62,10 +64,45 @@ const GROUP_META: Record<
 export function FactReview({
   facts,
   onFactsChange,
+  startupSectors = [],
   onSaved,
   extractionMethod = null,
   extractionDurationMs = null,
 }: FactReviewProps) {
+  const extractedSkills = React.useMemo(
+    () => facts.filter((f) => f.type === "skill").map((f) => f.value),
+    [facts]
+  );
+
+  const interestSuggestions = React.useMemo(
+    () => buildInterestSuggestions(startupSectors, extractedSkills),
+    [startupSectors, extractedSkills]
+  );
+
+  const selectedInterestSet = React.useMemo(
+    () =>
+      new Set(
+        facts
+          .filter((f) => f.type === "interest")
+          .map((f) => f.value.trim().toLowerCase())
+      ),
+    [facts]
+  );
+
+  function handleQuickPickInterest(option: string) {
+    if (selectedInterestSet.has(option.toLowerCase())) {
+      return;
+    }
+    setSavedNotice(null);
+    onFactsChange([
+      ...facts,
+      {
+        type: "interest",
+        value: option,
+        source_snippet: "selected by user",
+      },
+    ]);
+  }
   const [editingIndex, setEditingIndex] = React.useState<number | null>(null);
   const [editingValue, setEditingValue] = React.useState("");
   const [newValues, setNewValues] = React.useState<
@@ -326,6 +363,41 @@ export function FactReview({
                     Add
                   </Button>
                 </form>
+
+                {type === "interest" && interestSuggestions.length > 0 && (
+                  <div className="space-y-1.5 pt-2">
+                    <p className="text-xs text-muted-foreground">
+                      Quick-pick interests (matched to your skills first):
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {interestSuggestions.map((option) => {
+                        const isSelected = selectedInterestSet.has(
+                          option.toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={option}
+                            type="button"
+                            disabled={isSelected}
+                            onClick={() => handleQuickPickInterest(option)}
+                            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition-colors ${
+                              isSelected
+                                ? "border-primary/40 bg-accent text-muted-foreground opacity-70"
+                                : "border-border bg-background hover:border-primary/60 hover:bg-accent"
+                            }`}
+                          >
+                            {isSelected ? (
+                              <Check className="h-3 w-3" />
+                            ) : (
+                              <Plus className="h-3 w-3" />
+                            )}
+                            <span>{option}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}

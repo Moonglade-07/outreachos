@@ -4,6 +4,7 @@ import path from "node:path";
 import { after, describe, it } from "node:test";
 import { sqlite } from "../db/index.ts";
 import { OLLAMA_EXTRACT_TIMEOUT_MS } from "../lib/config.ts";
+import { buildInterestSuggestions } from "../lib/interests.ts";
 import {
   canonicalizeInstitution,
   extractFacts,
@@ -543,5 +544,23 @@ EatUp - Hyperlocal Food Delivery (Kotlin, Jetpack Compose), Bengaluru, India`;
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe("buildInterestSuggestions", () => {
+  it("combines distinct startup sectors with fixed options and orders skill-matched options first", () => {
+    const suggestions = buildInterestSuggestions(
+      ["AI / Devtools", "AI / Voice", "Fintech / AI", "Healthtech", "Fintech / Wealthtech"],
+      ["LangChain", "Python"]
+    );
+
+    assert.ok(suggestions.includes("AI agents"));
+    assert.ok(suggestions.includes("climate"));
+    assert.ok(suggestions.includes("Wealthtech"));
+    assert.ok(suggestions.includes("mobile apps"));
+
+    const aiAgentsIdx = suggestions.indexOf("AI agents");
+    const climateIdx = suggestions.indexOf("climate");
+    assert.ok(aiAgentsIdx !== -1 && climateIdx !== -1 && aiAgentsIdx < climateIdx);
   });
 });

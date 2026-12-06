@@ -31,6 +31,7 @@ const MAX_PDF_BYTES = 5 * 1024 * 1024;
 export interface OnboardingClientProps {
   hasSession: boolean;
   initialFacts: ExtractedFact[];
+  startupSectors: string[];
 }
 
 interface FormValues {
@@ -56,6 +57,7 @@ const INITIAL_FORM_VALUES: FormValues = {
 export function OnboardingClient({
   hasSession,
   initialFacts,
+  startupSectors,
 }: OnboardingClientProps) {
   const [activeTab, setActiveTab] = React.useState<"upload" | "form">("upload");
   const [facts, setFacts] = React.useState<ExtractedFact[]>(initialFacts);
@@ -523,6 +525,7 @@ export function OnboardingClient({
         <FactReview
           facts={facts}
           onFactsChange={setFacts}
+          startupSectors={startupSectors}
           extractionMethod={extractionMethod}
           extractionDurationMs={extractionDurationMs}
           onSaved={(count) =>
