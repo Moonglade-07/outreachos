@@ -1,0 +1,18 @@
+[package]
+name = "verifier"
+version = "0.1.0"
+edition = "2021"
+description = "OutreachOS email candidate generator, DNS/MX resolver, and SMTP RCPT verifier"
+
+[[bin]]
+name = "verifier"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.7"
+clap = { version = "4", features = ["derive", "env"] }
+hickory-resolver = "0.24"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
