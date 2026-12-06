@@ -488,6 +488,30 @@ export function buildEvidence(
       }
       selectedMap.set(topic.targetItem.id, topic.targetItem);
     }
+    const sectorItem = items.find(
+      (item) => item.side === "startup" && item.kind === "sector"
+    );
+    const whyGoodItem = items.find(
+      (item) => item.side === "startup" && item.kind === "why_good"
+    );
+    if (sectorItem) selectedMap.set(sectorItem.id, sectorItem);
+    if (whyGoodItem) selectedMap.set(whyGoodItem.id, whyGoodItem);
+
+    const userEduOrCompany = items.find(
+      (item) =>
+        item.side === "user" &&
+        (item.kind === "education" || item.kind === "company")
+    );
+    const userSkills = items
+      .filter((item) => item.side === "user" && item.kind === "skill")
+      .slice(0, 2);
+    if (userEduOrCompany) {
+      selectedMap.set(userEduOrCompany.id, userEduOrCompany);
+    }
+    for (const skill of userSkills) {
+      selectedMap.set(skill.id, skill);
+    }
+
     // Fallback if neither founder interests nor startup sector exists
     if (selectedMap.size === 0) {
       const fallbackUser = items.find((item) => item.side === "user");

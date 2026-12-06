@@ -278,6 +278,134 @@ function buildTargetSharedSentences(
   return sentences;
 }
 
+function pickConcreteWhyGoodClause(rawWhyGood: string): string {
+  const parts = rawWhyGood
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+
+  const usable = parts.filter(
+    (part) =>
+      !/headcount|sources conflict|team size sources/i.test(part)
+  );
+  const candidates = usable.length > 0 ? usable : parts;
+
+  const productClause = candidates.find(
+    (part) =>
+      !/^(?:YC\s|Series\s|\$[\d.]+[MB]|founded\s+\d{4}|founders\s)/i.test(part) &&
+      !/\bled by\b/i.test(part)
+  );
+
+  const chosen = (productClause ?? candidates[0] ?? rawWhyGood).trim();
+  return chosen.replace(/[.;,]+$/, "");
+}
+
+function buildNoOverlapSentences(
+  context: EvidenceBundle,
+  startupName: string,
+  tone: DraftTone
+): DraftSentence[] {
+  const sectorItem = context.items.find(
+    (item) => item.side === "startup" && item.kind === "sector"
+  );
+  const whyGoodItem = context.items.find(
+    (item) => item.side === "startup" && item.kind === "why_good"
+  );
+  const founderTopic = context.topicFacts.find(
+    (t) => t.targetItem.side === "founder"
+  )?.targetItem;
+
+  const sentences: DraftSentence[] = [];
+  const concreteTargetItem = whyGoodItem ?? founderTopic ?? sectorItem;
+  const concreteSnippet = whyGoodItem
+    ? pickConcreteWhyGoodClause(whyGoodItem.text)
+    : founderTopic
+      ? founderTopic.text.trim()
+      : sectorItem
+        ? sectorItem.text.trim()
+        : "";
+
+  if (sectorItem && concreteTargetItem && concreteTargetItem.id !== sectorItem.id) {
+    const ids = [sectorItem.id, concreteTargetItem.id];
+    sentences.push({
+      text:
+        tone === "short"
+          ? `Looking at ${sectorItem.text.trim()} teams brought up ${startupName} for ${concreteSnippet}.`
+          : `While looking at startups in ${sectorItem.text.trim()}, ${startupName} came up for ${concreteSnippet}.`,
+      kind: "claim",
+      evidence_ids: ids,
+    });
+  } else if (concreteTargetItem && concreteSnippet) {
+    sentences.push({
+      text: `While looking at startups in ${concreteSnippet}, ${startupName} came onto the radar.`,
+      kind: "claim",
+      evidence_ids: [concreteTargetItem.id],
+    });
+  } else {
+    sentences.push({
+      text: `${startupName} stood out while researching early-stage engineering teams.`,
+      kind: "neutral",
+      evidence_ids: [],
+    });
+  }
+
+  // First-person internship sentence built strictly from user-side u: facts
+  const userItems = context.items.filter((item) => item.side === "user");
+  const eduItem = userItems.find((item) => item.kind === "education");
+  const companyItem = userItems.find((item) => item.kind === "company");
+  const leadBg = eduItem ?? companyItem;
+  const skills = userItems
+    .filter((item) => item.kind === "skill")
+    .slice(0, tone === "short" ? 1 : 2);
+  const fallbackUser =
+    leadBg ??
+    skills[0] ??
+    userItems.find(
+      (item) => item.kind === "interest" || item.kind === "project"
+    ) ??
+    userItems[0];
+
+  const userIds: string[] = [];
+  const clauses: string[] = [];
+
+  if (leadBg) {
+    userIds.push(leadBg.id);
+    clauses.push(
+      leadBg.kind === "education"
+        ? `am studying at ${leadBg.text.trim()}`
+        : `worked at ${leadBg.text.trim()}`
+    );
+  }
+  if (skills.length > 0) {
+    for (const skill of skills) userIds.push(skill.id);
+    const skillList = skills.map((s) => s.text.trim()).join(" and ");
+    clauses.push(`work with ${skillList}`);
+  } else if (fallbackUser && !userIds.includes(fallbackUser.id)) {
+    userIds.push(fallbackUser.id);
+    clauses.push(
+      fallbackUser.kind === "interest"
+        ? `explore ${fallbackUser.text.trim()}`
+        : `built ${fallbackUser.text.trim()}`
+    );
+  }
+
+  if (userIds.length > 0) {
+    sentences.push({
+      text: `I ${clauses.join(" and ")}, and I am looking for an internship.`,
+      kind: "claim",
+      evidence_ids: userIds,
+    });
+  } else {
+    sentences.push({
+      text: "I am looking for a summer engineering internship.",
+      kind: "neutral",
+      evidence_ids: [],
+    });
+  }
+
+  return sentences;
+}
+
 export function buildTemplateDraft(
   context: EvidenceBundle,
   tone: DraftTone,
@@ -325,26 +453,8 @@ export function buildTemplateDraft(
         evidence_ids: [],
       });
     }
-  } else if (context.topicFacts.length > 0) {
-    const firstTopic = context.topicFacts[0];
-    sentences.push({
-      text: `While looking at startups here, ${startupName} stood out for ${firstTopic.targetItem.text.trim()}.`,
-      kind: "claim",
-      evidence_ids: [firstTopic.targetItem.id],
-    });
-    if (firstTopic.userItem) {
-      sentences.push({
-        text: `I work with ${firstTopic.userItem.text.trim()} and am looking for an internship.`,
-        kind: "claim",
-        evidence_ids: [firstTopic.userItem.id],
-      });
-    }
   } else {
-    sentences.push({
-      text: `Although we have no direct background overlap, I would appreciate learning about the team at ${startupName}.`,
-      kind: "neutral",
-      evidence_ids: [],
-    });
+    sentences.push(...buildNoOverlapSentences(context, startupName, tone));
   }
 
   const askText =
