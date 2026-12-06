@@ -1,0 +1,14 @@
+node_modules
+.next
+.git
+target
+verifier/target
+*.db
+*.db-shm
+*.db-wal
+.env*
+data/outbox
+data/email-report.csv
+coverage
+*.tsbuildinfo
+npm-debug.log*

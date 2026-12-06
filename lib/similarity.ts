@@ -138,12 +138,20 @@ async function getEmbeddingExtractor(): Promise<FeatureExtractor | null> {
   if (!cachedExtractorPromise) {
     cachedExtractorPromise = (async () => {
       try {
-        const transformers = await import("@huggingface/transformers");
-        const pipeFn = transformers.pipeline as unknown as (
-          task: string,
-          model: string,
-          opts: Record<string, unknown>
-        ) => Promise<FeatureExtractor>;
+        const transformersPkg = "@huggingface/transformers";
+        const transformers = (await import(
+          /* webpackIgnore: true */ transformersPkg
+        )) as {
+          pipeline?: (
+            task: string,
+            model: string,
+            opts: Record<string, unknown>
+          ) => Promise<FeatureExtractor>;
+        };
+        if (typeof transformers.pipeline !== "function") {
+          return null;
+        }
+        const pipeFn = transformers.pipeline;
 
         try {
           return await pipeFn("feature-extraction", EMBEDDING_MODEL, {
