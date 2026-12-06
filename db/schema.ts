@@ -148,6 +148,17 @@ export const founders = sqliteTable(
   ]
 );
 
+export const founderEmbeddings = sqliteTable("founder_embeddings", {
+  founderId: integer("founder_id")
+    .primaryKey()
+    .references(() => founders.id, { onDelete: "cascade" }),
+  vector: text("vector", { mode: "json" }).$type<number[]>().notNull(),
+  model: text("model").notNull(),
+  createdAt: text("created_at")
+    .notNull()
+    .default(sql`CURRENT_TIMESTAMP`),
+});
+
 export const matches = sqliteTable(
   "matches",
   {

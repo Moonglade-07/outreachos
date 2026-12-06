@@ -22,6 +22,13 @@
       "when": 1796549903121,
       "tag": "0002_curved_bishop",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796563749584,
+      "tag": "0003_bouncy_warbird",
+      "breakpoints": true
     }
   ]
 }
