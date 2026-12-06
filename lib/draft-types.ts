@@ -29,7 +29,8 @@ export type ClaimFlagType =
   | "unsupported number"
   | "unsupported entity"
   | "unsupported flattery"
-  | "false relationship";
+  | "false relationship"
+  | "claim attributed to wrong person";
 
 export interface ClaimFlag {
   sentence_index: number;

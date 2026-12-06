@@ -6,6 +6,12 @@ import type {
   StructuredDraft,
 } from "./draft-types.ts";
 
+export interface CheckDraftOptions {
+  userName?: string;
+  founderName?: string;
+  startupName?: string;
+}
+
 const COMMON_CAPITALIZED_WORDS = new Set([
   // Pronouns & contractions (base word after apostrophe stripping)
   "i",
@@ -685,6 +691,162 @@ function checkSentenceContent(
   }
 }
 
+function splitNameTokens(rawName?: string): string[] {
+  if (!rawName?.trim()) return [];
+  const out = new Set<string>([rawName.trim()]);
+  for (const part of rawName.trim().split(/\s+/)) {
+    const cleaned = part.replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$/g, "");
+    if (cleaned.length >= 2) out.add(cleaned);
+  }
+  return Array.from(out);
+}
+
+/**
+ * First-person attribution detector (Rule 1a):
+ * Matches standalone "I" / "I'm" / "I've" / "I'd" / "I'll" (case-sensitive)
+ * or "my" / "me" (case-insensitive).
+ */
+export function isFirstPersonSentence(text: string): boolean {
+  return (
+    /(?:^|[\s("“‘])I(?:\s|['’](?:m|ve|d|ll)\b|[,!?;:.]|$)/.test(text) ||
+    /\b(?:my|me)\b/i.test(text)
+  );
+}
+
+/**
+ * Second-person attribution detector (Rule 1b).
+ */
+export function isSecondPersonSentence(text: string): boolean {
+  return /\b(?:you|you're|you've|you'd|you'll|your|yours)\b/i.test(text);
+}
+
+/**
+ * Regex-based subject/verb patterns for Rule 1c (shared-pair misattribution).
+ * Limits: these lightweight surface regexes assume the company, founder, or shared
+ * entity immediately precedes the verb phrase ("has", "is known for", "has a strong
+ * background", "is strong in"); complex passive voices or long relative clauses between
+ * subject and verb are outside scope without a full dependency parser.
+ */
+const SHARED_PAIR_MISATTRIBUTION_VERBS =
+  "(?:has\\s+a\\s+strong\\s+background(?:\\s+in)?|is\\s+strong\\s+in|is\\s+known\\s+for|has(?!\\s+(?:not\\s+)?been\\s+explored))";
+
+function hasSharedPairMisattribution(
+  text: string,
+  subjectCandidates: string[],
+  sharedFactTexts: string[]
+): string | null {
+  const uniqueSubjects = Array.from(
+    new Set(subjectCandidates.map((s) => s.trim()).filter((s) => s.length >= 2))
+  );
+  if (uniqueSubjects.length === 0) return null;
+
+  const subjectAlternation = uniqueSubjects.map(escapeRegExp).join("|");
+  const pattern = new RegExp(
+    `\\b(${subjectAlternation})\\b[^.!?]{0,40}?\\b(${SHARED_PAIR_MISATTRIBUTION_VERBS})\\b([^.!?]*)`,
+    "i"
+  );
+  const match = text.match(pattern);
+  if (!match) return null;
+
+  const tailText = `${match[1]} ${match[3] ?? ""}`;
+  const mentionsSharedFact =
+    sharedFactTexts.length === 0 ||
+    sharedFactTexts.some((fact) => phraseInTexts(fact, [text]) && tailText.length >= 0);
+
+  if (mentionsSharedFact) {
+    return `"${match[1]} ${match[2]}" states a shared fact as belonging to the company/target alone.`;
+  }
+  return null;
+}
+
+function checkAttributedContent(
+  text: string,
+  sentenceIndex: number,
+  primaryAllowedTexts: string[],
+  otherSideTexts: string[],
+  toneEvidenceTexts: string[],
+  flags: ClaimFlag[],
+  wrongPersonContextLabel: string
+): void {
+  // Check numbers against primary allowed pool first; attribute wrong-side matches specifically
+  for (const numToken of extractNumericTokens(text)) {
+    if (numberAppearsInTexts(numToken, primaryAllowedTexts)) {
+      continue;
+    }
+    if (numberAppearsInTexts(numToken, otherSideTexts)) {
+      flags.push({
+        sentence_index: sentenceIndex,
+        type: "claim attributed to wrong person",
+        detail: `Number "${numToken}" belongs to ${wrongPersonContextLabel}, not cited side evidence.`,
+      });
+    } else {
+      flags.push({
+        sentence_index: sentenceIndex,
+        type: "unsupported number",
+        detail: `Number "${numToken}" does not appear in any cited evidence.`,
+      });
+    }
+  }
+
+  // Check capitalized entities against primary allowed pool first; flag wrong-side matches
+  const entities = extractCapitalizedEntities(text, {
+    allowSentenceInitialIfPhrase: true,
+  });
+  for (const entity of entities) {
+    if (phraseInTexts(entity, primaryAllowedTexts)) {
+      continue;
+    }
+
+    const parts = entity.split(/\s+/);
+    if (
+      parts.length > 1 &&
+      parts.every(
+        (part) =>
+          COMMON_CAPITALIZED_WORDS.has(part.toLowerCase()) ||
+          phraseInTexts(part, primaryAllowedTexts)
+      )
+    ) {
+      continue;
+    }
+
+    if (phraseInTexts(entity, otherSideTexts)) {
+      flags.push({
+        sentence_index: sentenceIndex,
+        type: "claim attributed to wrong person",
+        detail: `Entity "${entity}" belongs to ${wrongPersonContextLabel}.`,
+      });
+    } else {
+      flags.push({
+        sentence_index: sentenceIndex,
+        type: "unsupported entity",
+        detail: `Entity "${entity}" does not appear in cited evidence or allowed names.`,
+      });
+    }
+  }
+
+  for (const rule of FLATTERY_PATTERNS) {
+    const match = text.match(rule.regex);
+    if (match && !phraseInTexts(match[0], toneEvidenceTexts)) {
+      flags.push({
+        sentence_index: sentenceIndex,
+        type: "unsupported flattery",
+        detail: `Unbacked praise or superlative ("${match[0]}").`,
+      });
+    }
+  }
+
+  for (const rule of RELATIONSHIP_PATTERNS) {
+    const match = text.match(rule.regex);
+    if (match && !phraseInTexts(match[0], toneEvidenceTexts)) {
+      flags.push({
+        sentence_index: sentenceIndex,
+        type: "false relationship",
+        detail: `Unsupported relationship or mutual-connection claim ("${match[0]}").`,
+      });
+    }
+  }
+}
+
 /**
  * Pure deterministic claim guard runnable on server and client.
  * Accepts either a StructuredDraft or edited free-text body.
@@ -692,21 +854,99 @@ function checkSentenceContent(
 export function checkDraft(
   draft: StructuredDraft | string,
   evidence: EvidenceRef[],
-  allowedNames: string[] = []
+  allowedNames: string[] = [],
+  options: CheckDraftOptions = {}
 ): ClaimCheckResult {
   const flags: ClaimFlag[] = [];
   const evidenceMap = new Map<string, EvidenceRef>(
     evidence.map((item) => [item.id, item])
   );
   const allEvidenceTexts = evidence.map((item) => item.text);
+  const userEvidence = evidence.filter((item) => item.side === "user");
+  const targetEvidence = evidence.filter((item) => item.side !== "user");
+  const userEvidenceTexts = userEvidence.map((item) => item.text);
+  const targetEvidenceTexts = targetEvidence.map((item) => item.text);
+
   const cleanAllowedNames = allowedNames
     .map((name) => name.trim())
     .filter(Boolean);
 
+  // For Rule 1a (first-person), restrict names strictly to user's own name when known
+  const explicitUserNames = splitNameTokens(options.userName);
+  const userAllowedNames =
+    explicitUserNames.length > 0
+      ? explicitUserNames
+      : cleanAllowedNames.filter(
+          (name) =>
+            !splitNameTokens(options.founderName).includes(name) &&
+            !splitNameTokens(options.startupName).includes(name)
+        );
+
+  const targetNamesForMisattribution = Array.from(
+    new Set([
+      ...splitNameTokens(options.startupName),
+      ...splitNameTokens(options.founderName),
+      ...cleanAllowedNames.filter((n) => !explicitUserNames.includes(n)),
+    ])
+  );
+
   if (typeof draft === "string") {
     const sentences = splitIntoSentences(draft);
     const fullAllowedTexts = [...allEvidenceTexts, ...cleanAllowedNames];
+    const sharedFacts = userEvidenceTexts.filter((txt) =>
+      targetEvidenceTexts.some(
+        (t) => phraseInTexts(txt, [t]) || phraseInTexts(t, [txt])
+      )
+    );
+
     sentences.forEach((sentenceText, index) => {
+      if (isFirstPersonSentence(sentenceText)) {
+        // Rule 1d + 1a: free-text first-person sentences allow ONLY ALL user-side evidence + user's own name
+        checkAttributedContent(
+          sentenceText,
+          index,
+          [...userEvidenceTexts, ...userAllowedNames],
+          [...targetEvidenceTexts, ...targetNamesForMisattribution],
+          userEvidenceTexts,
+          flags,
+          "founder/startup evidence (not your user facts)"
+        );
+        return;
+      }
+
+      if (isSecondPersonSentence(sentenceText)) {
+        // Rule 1b on free text: "your <user-only fact>" is flagged
+        for (const uItem of userEvidence) {
+          const appearsOnTarget =
+            phraseInTexts(uItem.text, targetEvidenceTexts) ||
+            phraseInTexts(uItem.text, cleanAllowedNames);
+          if (!appearsOnTarget) {
+            const possessiveRe = new RegExp(
+              `\\b(?:you|you're|you've|your|yours)\\b[^.!?]{0,40}?${escapeRegExp(uItem.text)}`,
+              "i"
+            );
+            if (possessiveRe.test(sentenceText)) {
+              flags.push({
+                sentence_index: index,
+                type: "claim attributed to wrong person",
+                detail: `User-side fact "${uItem.text}" is attributed to the founder via second person.`,
+              });
+            }
+          }
+        }
+        checkAttributedContent(
+          sentenceText,
+          index,
+          [...targetEvidenceTexts, ...cleanAllowedNames],
+          userEvidenceTexts,
+          targetEvidenceTexts,
+          flags,
+          "user evidence (not founder/startup facts)"
+        );
+        return;
+      }
+
+      // Third-person free-text check against full registry
       checkSentenceContent(
         sentenceText,
         index,
@@ -714,6 +954,21 @@ export function checkDraft(
         allEvidenceTexts,
         flags
       );
+
+      if (sharedFacts.length > 0) {
+        const misattributed = hasSharedPairMisattribution(
+          sentenceText,
+          targetNamesForMisattribution,
+          sharedFacts
+        );
+        if (misattributed) {
+          flags.push({
+            sentence_index: index,
+            type: "claim attributed to wrong person",
+            detail: misattributed,
+          });
+        }
+      }
     });
 
     return {
@@ -772,9 +1027,105 @@ export function checkDraft(
       }
     }
 
+    const citedUserItems = citedItems.filter((item) => item.side === "user");
+    const citedTargetItems = citedItems.filter((item) => item.side !== "user");
     const citedTexts = citedItems.map((item) => item.text);
-    const allowedTextsForClaim = [...citedTexts, ...cleanAllowedNames];
+    const citedUserTexts = citedUserItems.map((item) => item.text);
+    const citedTargetTexts = citedTargetItems.map((item) => item.text);
+
     for (const segment of segments) {
+      const firstPerson = isFirstPersonSentence(segment);
+      const secondPerson = isSecondPersonSentence(segment);
+
+      if (firstPerson) {
+        // Rule 1a: First-person claim sentences may only cite u: evidence
+        if (citedTargetItems.length > 0) {
+          flags.push({
+            sentence_index: index,
+            type: "claim attributed to wrong person",
+            detail: `First-person claim cites non-user evidence (${citedTargetItems
+              .map((i) => i.id)
+              .join(", ")}). Only u: evidence is allowed for first-person claims.`,
+          });
+        }
+
+        checkAttributedContent(
+          segment,
+          index,
+          [...citedUserTexts, ...userAllowedNames],
+          [
+            ...citedTargetTexts,
+            ...targetEvidenceTexts,
+            ...targetNamesForMisattribution,
+          ],
+          citedUserTexts,
+          flags,
+          "founder/startup evidence (first-person claims must come from user u: evidence)"
+        );
+        continue;
+      }
+
+      if (secondPerson) {
+        // Rule 1b: Second-person ("you"/"your") claims may only cite f:/s: evidence for facts about them
+        if (citedUserItems.length > 0) {
+          flags.push({
+            sentence_index: index,
+            type: "claim attributed to wrong person",
+            detail: `Second-person claim cites user-side evidence (${citedUserItems
+              .map((i) => i.id)
+              .join(", ")}). Facts about the founder/startup must cite f:/s: evidence.`,
+          });
+        }
+
+        for (const uItem of userEvidence) {
+          if (!phraseInTexts(uItem.text, citedTargetTexts)) {
+            const possessiveRe = new RegExp(
+              `\\b(?:you|you're|you've|your|yours)\\b[^.!?]{0,40}?${escapeRegExp(uItem.text)}`,
+              "i"
+            );
+            if (possessiveRe.test(segment)) {
+              flags.push({
+                sentence_index: index,
+                type: "claim attributed to wrong person",
+                detail: `User-side fact "${uItem.text}" is attributed to the founder via second person.`,
+              });
+            }
+          }
+        }
+
+        checkAttributedContent(
+          segment,
+          index,
+          [...citedTargetTexts, ...cleanAllowedNames],
+          [...citedUserTexts, ...userEvidenceTexts],
+          citedTargetTexts,
+          flags,
+          "user evidence (second-person claims cannot attribute user-only facts to the founder)"
+        );
+        continue;
+      }
+
+      // Rule 1c: Third-person sentence citing a shared pair (u: + f:/s:)
+      if (citedUserItems.length > 0 && citedTargetItems.length > 0) {
+        const subjectCandidates = [
+          ...targetNamesForMisattribution,
+          ...citedItems.map((i) => i.text),
+        ];
+        const misattributed = hasSharedPairMisattribution(
+          segment,
+          subjectCandidates,
+          citedItems.map((i) => i.text)
+        );
+        if (misattributed) {
+          flags.push({
+            sentence_index: index,
+            type: "claim attributed to wrong person",
+            detail: misattributed,
+          });
+        }
+      }
+
+      const allowedTextsForClaim = [...citedTexts, ...cleanAllowedNames];
       checkSentenceContent(
         segment,
         index,
