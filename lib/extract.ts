@@ -823,7 +823,6 @@ export function formatSectionLabelledText(rawText: string): string {
 
   const lines = preprocessed.split("\n");
   const output: string[] = [];
-  let activeSection: CvSection = "none";
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
@@ -831,16 +830,11 @@ export function formatSectionLabelledText(rawText: string): string {
 
     const heading = detectSectionHeading(line);
     if (heading) {
-      activeSection = heading;
       output.push(`[SECTION: ${heading.toUpperCase()}]`);
       continue;
     }
 
-    output.push(
-      activeSection === "none"
-        ? line
-        : `[${activeSection.toUpperCase()}] ${line}`
-    );
+    output.push(line);
   }
 
   return output.join("\n").slice(0, 6_000);
@@ -1390,7 +1384,7 @@ export function extractProjectTitle(
   const hasTechParens = extractSkillsFromParentheses(trimmed).length > 0;
   const hasBracketMarker = PROJECT_BRACKET_MARKER.test(trimmed);
   const hasMonthYear = PROJECT_MONTH_YEAR.test(trimmed);
-  const hasDashSubtitle = /^.+\s+[—–]\s+.+$/.test(trimmed);
+  const hasDashSubtitle = /^.+\s+[—–-]\s+.+$/.test(trimmed);
 
   if (section === "experience") {
     if (
@@ -1521,8 +1515,13 @@ export function extractFactsHeuristic(
           source_snippet: line,
         });
       }
+      const matchedOnLine: string[] = [];
       for (const tech of MULTI_CHAR_TECH_TERMS) {
-        if (matchTechTerm(content, tech)) {
+        const covered = matchedOnLine.some((prev) =>
+          prev.toLowerCase().includes(tech.toLowerCase())
+        );
+        if (!covered && matchTechTerm(content, tech)) {
+          matchedOnLine.push(tech);
           collected.push({
             type: "skill",
             value: tech,

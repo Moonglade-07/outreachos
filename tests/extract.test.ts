@@ -306,6 +306,21 @@ describe("sample-cv.txt quality regression checks", () => {
       "InsightFlow (Python, FastAPI, Ollama)",
     ]);
 
+    const asciiCv = sampleCvFixture.replace(/–|—/g, "-");
+    const asciiFacts = extractFactsHeuristic(asciiCv, vocab);
+    assert.deepEqual(
+      asciiFacts.filter((f) => f.type === "project").map((f) => f.value),
+      [
+        "EatUp - Hyperlocal Food Delivery",
+        "PulseBoard (Express.js, React, PostgreSQL)",
+        "InsightFlow (Python, FastAPI, Ollama)",
+      ]
+    );
+    assert.deepEqual(
+      asciiFacts.filter((f) => f.type === "company").map((f) => f.value),
+      ["OkCredit", "Tata Steel"]
+    );
+
     for (const fact of facts) {
       assert.ok(fact.value.length >= 3 && fact.value.length <= 120);
       assert.ok(!/^[a-z].*\.$/.test(fact.value));
