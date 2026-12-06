@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { SaveToggleButton } from "@/components/people/save-toggle-button";
 import { ScoreRing } from "@/components/people/score-ring";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { db } from "@/db";
-import { founders, matches, startups } from "@/db/schema";
+import { founders, matches, savedFounders, startups } from "@/db/schema";
 import {
   explainEmailConfidence,
   formatEmailBadge,
@@ -120,12 +121,20 @@ export default async function FounderProfilePage({
       matchScore: matches.score,
       matchReasons: matches.reasons,
       matchBreakdown: matches.breakdown,
+      savedFounderId: savedFounders.founderId,
     })
     .from(founders)
     .innerJoin(startups, eq(founders.startupId, startups.id))
     .leftJoin(
       matches,
       and(eq(matches.founderId, founders.id), eq(matches.userId, activeUserId))
+    )
+    .leftJoin(
+      savedFounders,
+      and(
+        eq(savedFounders.founderId, founders.id),
+        eq(savedFounders.userId, activeUserId)
+      )
     )
     .where(eq(founders.id, founderId))
     .limit(1)
@@ -253,7 +262,11 @@ export default async function FounderProfilePage({
             </div>
 
             {/* g. Primary Draft CTA */}
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-start gap-2">
+              <SaveToggleButton
+                founderId={row.id}
+                initialSaved={row.savedFounderId !== null}
+              />
               <Button asChild>
                 <Link href={`/drafts/${row.id}`}>
                   <Mail className="h-4 w-4" />
