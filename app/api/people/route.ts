@@ -14,6 +14,10 @@ const peopleParamsSchema = z.object({
   sector: z.string().trim().max(80).optional().default(""),
   city: z.string().trim().max(80).optional().default(""),
   stage: z.string().trim().max(40).optional().default(""),
+  saved: z
+    .enum(["1", "true", "0", "false"])
+    .optional()
+    .transform((val) => val === "1" || val === "true"),
   page: z.coerce.number().int().min(1).optional().default(1),
   pageSize: z.coerce
     .number()
@@ -32,6 +36,7 @@ export async function GET(request: Request) {
     sector: searchParams.get("sector") ?? undefined,
     city: searchParams.get("city") ?? undefined,
     stage: searchParams.get("stage") ?? undefined,
+    saved: searchParams.get("saved") ?? undefined,
     page: searchParams.get("page") ?? undefined,
     pageSize: searchParams.get("pageSize") ?? undefined,
   };

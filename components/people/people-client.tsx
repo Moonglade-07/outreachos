@@ -5,6 +5,7 @@ import useSWR from "swr";
 import {
   AlertCircle,
   ArrowLeft,
+  Bookmark,
   ChevronLeft,
   ChevronRight,
   Search,
@@ -33,6 +34,7 @@ export interface PeopleInitialFilters {
   sector?: string;
   city?: string;
   stage?: string;
+  saved?: boolean;
   page?: number;
 }
 
@@ -59,6 +61,7 @@ export function PeopleClient({
   const initialSector = initialFilters?.sector?.trim() || "all";
   const initialCity = initialFilters?.city?.trim() || "all";
   const initialStage = initialFilters?.stage?.trim() || "all";
+  const initialSaved = Boolean(initialFilters?.saved);
   const initialPage = initialFilters?.page ?? 1;
 
   const [searchInput, setSearchInput] = React.useState(initialQ);
@@ -66,6 +69,7 @@ export function PeopleClient({
   const [sector, setSector] = React.useState(initialSector);
   const [city, setCity] = React.useState(initialCity);
   const [stage, setStage] = React.useState(initialStage);
+  const [savedOnly, setSavedOnly] = React.useState(initialSaved);
   const [page, setPage] = React.useState(initialPage);
 
   const prevSearchRef = React.useRef(initialQ);
@@ -87,9 +91,10 @@ export function PeopleClient({
     if (sector !== "all") params.set("sector", sector);
     if (city !== "all") params.set("city", city);
     if (stage !== "all") params.set("stage", stage);
+    if (savedOnly) params.set("saved", "1");
     if (page > 1) params.set("page", String(page));
     return params.toString();
-  }, [debouncedQ, sector, city, stage, page]);
+  }, [debouncedQ, sector, city, stage, savedOnly, page]);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -108,16 +113,18 @@ export function PeopleClient({
     if (sector !== "all") params.set("sector", sector);
     if (city !== "all") params.set("city", city);
     if (stage !== "all") params.set("stage", stage);
+    if (savedOnly) params.set("saved", "1");
     params.set("page", String(page));
     params.set("pageSize", String(DEFAULT_PAGE_SIZE));
     return `/api/people?${params.toString()}`;
-  }, [debouncedQ, sector, city, stage, page]);
+  }, [debouncedQ, sector, city, stage, savedOnly, page]);
 
   const matchesInitialQuery =
     debouncedQ === initialQ &&
     sector === initialSector &&
     city === initialCity &&
     stage === initialStage &&
+    savedOnly === initialSaved &&
     page === initialPage;
 
   const { data, error, isLoading, mutate } = useSWR<PeoplePageResponse>(
@@ -135,7 +142,8 @@ export function PeopleClient({
     Boolean(debouncedQ) ||
     sector !== "all" ||
     city !== "all" ||
-    stage !== "all";
+    stage !== "all" ||
+    savedOnly;
 
   function clearAllFilters() {
     prevSearchRef.current = "";
@@ -144,6 +152,7 @@ export function PeopleClient({
     setSector("all");
     setCity("all");
     setStage("all");
+    setSavedOnly(false);
     setPage(1);
   }
 
@@ -204,7 +213,7 @@ export function PeopleClient({
 
       <Card>
         <CardContent className="pt-6">
-          <div className="grid gap-3 md:grid-cols-4">
+          <div className="grid gap-3 md:grid-cols-5">
             <div className="relative md:col-span-1">
               <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-muted-foreground" />
               <Input
@@ -266,6 +275,22 @@ export function PeopleClient({
                 </option>
               ))}
             </select>
+
+            <Button
+              type="button"
+              variant={savedOnly ? "secondary" : "outline"}
+              aria-pressed={savedOnly}
+              onClick={() => {
+                setSavedOnly((prev) => !prev);
+                setPage(1);
+              }}
+              className="w-full justify-center"
+            >
+              <Bookmark
+                className={savedOnly ? "h-4 w-4 fill-current" : "h-4 w-4"}
+              />
+              Saved
+            </Button>
           </div>
 
           {hasFilters && (
@@ -430,9 +455,16 @@ export function PeopleClient({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-                    <Badge variant={emailBadge.variant} className="text-[11px]">
-                      {emailBadge.label}
-                    </Badge>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant={emailBadge.variant} className="text-[11px]">
+                        {emailBadge.label}
+                      </Badge>
+                      {person.isSaved && (
+                        <Badge variant="outline" className="text-[11px]">
+                          Saved
+                        </Badge>
+                      )}
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <WhyMatchPopover
                         founderName={person.name}

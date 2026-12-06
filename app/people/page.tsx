@@ -10,6 +10,7 @@ interface PeoplePageProps {
     sector?: string;
     city?: string;
     stage?: string;
+    saved?: string;
     page?: string;
   };
 }
@@ -34,6 +35,7 @@ export default async function PeoplePage({ searchParams }: PeoplePageProps) {
     searchParams?.stage?.trim() && searchParams.stage !== "all"
       ? searchParams.stage.trim()
       : "all";
+  const saved = searchParams?.saved === "1" || searchParams?.saved === "true";
   const page = parsePageParam(searchParams?.page);
 
   const initialData = await getRankedPeoplePage(user?.id ?? null, {
@@ -41,6 +43,7 @@ export default async function PeoplePage({ searchParams }: PeoplePageProps) {
     sector: sector === "all" ? undefined : sector,
     city: city === "all" ? undefined : city,
     stage: stage === "all" ? undefined : stage,
+    saved,
     page,
     pageSize: 12,
   });
@@ -49,7 +52,7 @@ export default async function PeoplePage({ searchParams }: PeoplePageProps) {
     <main className="mx-auto flex min-h-screen max-w-5xl flex-col px-6 py-10">
       <PeopleClient
         initialData={initialData}
-        initialFilters={{ q, sector, city, stage, page }}
+        initialFilters={{ q, sector, city, stage, saved, page }}
       />
     </main>
   );

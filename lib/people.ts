@@ -1,9 +1,21 @@
-import { and, asc, count, desc, eq, ne, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  isNotNull,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { db } from "../db/index.ts";
 import {
   facts,
   founders,
   matches,
+  savedFounders,
   startups,
   type MatchBreakdown,
   type MatchReason,
@@ -15,6 +27,7 @@ export interface PeopleQueryInput {
   sector?: string;
   city?: string;
   stage?: string;
+  saved?: boolean;
   page?: number;
   pageSize?: number;
 }
@@ -31,6 +44,7 @@ export interface RankedPersonItem {
   stage: string | null;
   city: string | null;
   emailStatus: string;
+  isSaved: boolean;
   score: number;
   reasons: MatchReason[];
   breakdown: MatchBreakdown | null;
@@ -172,6 +186,10 @@ export async function getRankedPeoplePage(
     conditions.push(sql`lower(coalesce(${startups.stage}, '')) = ${stage.toLowerCase()}`);
   }
 
+  if (input.saved) {
+    conditions.push(isNotNull(savedFounders.founderId));
+  }
+
   const whereClause = and(...conditions);
 
   const totalRow = db
@@ -179,6 +197,10 @@ export async function getRankedPeoplePage(
     .from(matches)
     .innerJoin(founders, eq(matches.founderId, founders.id))
     .innerJoin(startups, eq(founders.startupId, startups.id))
+    .leftJoin(
+      savedFounders,
+      and(eq(savedFounders.founderId, founders.id), eq(savedFounders.userId, userId))
+    )
     .where(whereClause)
     .all()[0];
 
@@ -197,6 +219,7 @@ export async function getRankedPeoplePage(
       stage: startups.stage,
       city: startups.city,
       emailStatus: founders.emailStatus,
+      savedFounderId: savedFounders.founderId,
       score: matches.score,
       reasons: matches.reasons,
       breakdown: matches.breakdown,
@@ -204,6 +227,10 @@ export async function getRankedPeoplePage(
     .from(matches)
     .innerJoin(founders, eq(matches.founderId, founders.id))
     .innerJoin(startups, eq(founders.startupId, startups.id))
+    .leftJoin(
+      savedFounders,
+      and(eq(savedFounders.founderId, founders.id), eq(savedFounders.userId, userId))
+    )
     .where(whereClause)
     .orderBy(desc(matches.score), asc(founders.name))
     .limit(pageSize)
@@ -212,7 +239,19 @@ export async function getRankedPeoplePage(
 
   return {
     items: rows.map((row) => ({
-      ...row,
+      founderId: row.founderId,
+      name: row.name,
+      role: row.role,
+      education: row.education,
+      startupId: row.startupId,
+      startupName: row.startupName,
+      startupDomain: row.startupDomain,
+      sector: row.sector,
+      stage: row.stage,
+      city: row.city,
+      emailStatus: row.emailStatus,
+      isSaved: row.savedFounderId !== null,
+      score: row.score,
       reasons: row.reasons ?? [],
       breakdown: row.breakdown ?? null,
     })),
