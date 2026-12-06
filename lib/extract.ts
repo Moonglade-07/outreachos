@@ -579,6 +579,45 @@ export function canonicalizeInstitution(value: string): string {
   return collapseWhitespace(result);
 }
 
+/**
+ * Extracts canonical college/institution names from an education string
+ * (returning known canonical aliases when matched, or the non-degree institution text).
+ */
+export function extractCanonicalInstitutions(rawValue: string): string[] {
+  const cleaned = collapseWhitespace(rawValue);
+  if (!cleaned) return [];
+
+  const found = new Set<string>();
+  let remaining = cleaned;
+
+  for (const rule of CANONICAL_INSTITUTIONS) {
+    rule.pattern.lastIndex = 0;
+    if (rule.pattern.test(remaining)) {
+      found.add(rule.canonical);
+      rule.pattern.lastIndex = 0;
+      remaining = remaining.replace(rule.pattern, " ").trim();
+    }
+  }
+
+  if (found.size > 0) {
+    return Array.from(found);
+  }
+
+  const withoutDates = cleaned
+    .replace(/\|?\s*(?:cgpa|sgpa|gpa|grade|percentage|marks)\s*:?\s*[\d./%]+.*$/i, "")
+    .replace(/\b(?:class\s+of\s+20\d{2}|expected\s+20\d{2}|20\d{2}\s*[-–]\s*(?:20\d{2}|present))\b/gi, "")
+    .replace(DEGREE_LINE_REGEX, " ")
+    .replace(/[,|;—–-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (withoutDates.length >= 3) {
+    return [withoutDates];
+  }
+
+  return [];
+}
+
 export function hasUnbalancedBrackets(value: string): boolean {
   const stack: string[] = [];
   const pairs: Record<string, string> = { ")": "(", "]": "[" };
@@ -1015,7 +1054,7 @@ function matchTechTerm(line: string, term: string): boolean {
   return regex.test(line);
 }
 
-function canonicalizeSkill(token: string): string {
+export function canonicalizeSkill(token: string): string {
   const cleaned = stripLeadingDecorations(collapseWhitespace(token))
     .replace(/[,;:\s]+$/, "")
     .trim();

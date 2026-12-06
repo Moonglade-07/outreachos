@@ -36,9 +36,19 @@ export const JOB_STATUSES = [
 ] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
 
+export type MatchReasonKind =
+  | "college"
+  | "company"
+  | "skill"
+  | "interest"
+  | "city"
+  | "sector";
+
 export interface MatchReason {
-  category: "college" | "company" | "skill" | "interest";
-  detail: string;
+  kind: MatchReasonKind;
+  text: string;
+  user_fact_id: number | null;
+  evidence: string;
   weight: number;
 }
 
