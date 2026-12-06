@@ -1,14 +1,20 @@
 //! Trait-abstracted SMTP RCPT probe (never sending DATA).
 
 use crate::dns::BoxFuture;
+use crate::patterns::normalise_domain;
 use rand::distributions::Alphanumeric;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
+use tokio::sync::{Mutex, Semaphore};
 
 pub const SMTP_TIMEOUT: Duration = Duration::from_secs(6);
+pub const DEFAULT_MAX_CONCURRENCY: usize = 8;
+pub const DEFAULT_PER_DOMAIN_INTERVAL: Duration = Duration::from_secs(1);
 const SMTP_PORT: u16 = 25;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,6 +313,85 @@ pub async fn detect_catch_all(
     }
 }
 
+/// Wraps any `SmtpProbe` with a per-domain rate limit (default 1 probe/sec/domain)
+/// and a global concurrency semaphore (default 8 concurrent probes).
+pub struct RateLimitedSmtpProbe {
+    inner: Arc<dyn SmtpProbe>,
+    semaphore: Arc<Semaphore>,
+    per_domain_interval: Duration,
+    domain_clocks: Mutex<HashMap<String, Arc<Mutex<Option<Instant>>>>>,
+}
+
+impl RateLimitedSmtpProbe {
+    pub fn new(inner: Arc<dyn SmtpProbe>) -> Self {
+        let max_concurrency = std::env::var("VERIFIER_MAX_CONCURRENCY")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(DEFAULT_MAX_CONCURRENCY);
+
+        Self::with_limits(inner, max_concurrency, DEFAULT_PER_DOMAIN_INTERVAL)
+    }
+
+    pub fn with_limits(
+        inner: Arc<dyn SmtpProbe>,
+        max_concurrency: usize,
+        per_domain_interval: Duration,
+    ) -> Self {
+        Self {
+            inner,
+            semaphore: Arc::new(Semaphore::new(max_concurrency.max(1))),
+            per_domain_interval,
+            domain_clocks: Mutex::new(HashMap::new()),
+        }
+    }
+
+    async fn domain_slot(&self, key: &str) -> Arc<Mutex<Option<Instant>>> {
+        let mut guard = self.domain_clocks.lock().await;
+        guard
+            .entry(key.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(None)))
+            .clone()
+    }
+}
+
+impl SmtpProbe for RateLimitedSmtpProbe {
+    fn probe_rcpt<'a>(
+        &'a self,
+        mx_host: &'a str,
+        email: &'a str,
+    ) -> BoxFuture<'a, SmtpProbeOutcome> {
+        Box::pin(async move {
+            let domain_key = email
+                .split_once('@')
+                .map(|(_, d)| normalise_domain(d))
+                .filter(|d| !d.is_empty())
+                .unwrap_or_else(|| mx_host.to_lowercase());
+
+            let slot = self.domain_slot(&domain_key).await;
+            let mut last_guard = slot.lock().await;
+
+            if let Some(last) = *last_guard {
+                let elapsed = last.elapsed();
+                if elapsed < self.per_domain_interval {
+                    tokio::time::sleep(self.per_domain_interval - elapsed).await;
+                }
+            }
+
+            let _permit = self
+                .semaphore
+                .acquire()
+                .await
+                .expect("SMTP concurrency semaphore closed unexpectedly");
+
+            *last_guard = Some(Instant::now());
+            let outcome = self.inner.probe_rcpt(mx_host, email).await;
+            *last_guard = Some(Instant::now());
+            outcome
+        })
+    }
+}
+
 fn unreachable_io(mx_host: &str, stage: &str, err: std::io::Error) -> SmtpProbeOutcome {
     SmtpProbeOutcome {
         status: SmtpStatus::Unreachable,
@@ -595,5 +680,76 @@ mod tests {
         assert!(!check.catch_all);
         assert!(!check.port_25_blocked);
         assert_eq!(check.outcome.status, SmtpStatus::Rejected);
+    }
+
+    struct ConcurrencyTrackingProbe {
+        delay: Duration,
+        in_flight: std::sync::atomic::AtomicUsize,
+        max_observed: std::sync::atomic::AtomicUsize,
+    }
+
+    impl SmtpProbe for ConcurrencyTrackingProbe {
+        fn probe_rcpt<'a>(
+            &'a self,
+            mx_host: &'a str,
+            _email: &'a str,
+        ) -> BoxFuture<'a, SmtpProbeOutcome> {
+            Box::pin(async move {
+                let active = self
+                    .in_flight
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                    + 1;
+                self.max_observed
+                    .fetch_max(active, std::sync::atomic::Ordering::SeqCst);
+                tokio::time::sleep(self.delay).await;
+                self.in_flight
+                    .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                SmtpProbeOutcome {
+                    status: SmtpStatus::Accepted,
+                    mx_host: Some(mx_host.to_string()),
+                    code: Some(250),
+                    detail: None,
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn enforces_per_domain_rate_limit_and_global_concurrency_cap() {
+        let tracker = Arc::new(ConcurrencyTrackingProbe {
+            delay: Duration::from_millis(30),
+            in_flight: std::sync::atomic::AtomicUsize::new(0),
+            max_observed: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let limited = Arc::new(RateLimitedSmtpProbe::with_limits(
+            tracker.clone(),
+            2,
+            Duration::from_millis(60),
+        ));
+
+        // Same-domain sequential pacing check
+        let start = Instant::now();
+        let _ = limited.probe_rcpt("mx.alpha.test", "one@alpha.test").await;
+        let _ = limited.probe_rcpt("mx.alpha.test", "two@alpha.test").await;
+        assert!(start.elapsed() >= Duration::from_millis(55));
+
+        // Multi-domain global concurrency cap <= 2
+        let mut tasks = Vec::new();
+        for i in 0..6 {
+            let p = limited.clone();
+            tasks.push(tokio::spawn(async move {
+                let email = format!("user@domain{i}.test");
+                p.probe_rcpt("mx.test", &email).await
+            }));
+        }
+        for t in tasks {
+            t.await.unwrap();
+        }
+        assert!(
+            tracker
+                .max_observed
+                .load(std::sync::atomic::Ordering::SeqCst)
+                <= 2
+        );
     }
 }
