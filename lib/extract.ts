@@ -207,9 +207,12 @@ type CvSection =
   | "none"
   | "education"
   | "experience"
-  | "skills"
   | "projects"
-  | "interests";
+  | "skills"
+  | "interests"
+  | "achievements"
+  | "profile"
+  | "certifications";
 
 const SECTION_HEADINGS: Array<{ section: Exclude<CvSection, "none">; pattern: RegExp }> = [
   {
@@ -220,24 +223,80 @@ const SECTION_HEADINGS: Array<{ section: Exclude<CvSection, "none">; pattern: Re
   {
     section: "experience",
     pattern:
-      /^(?:#+\s*)?(?:experience|work\s+experience|internships?|employment|career\s+history|work\s+history)\s*:?$/i,
-  },
-  {
-    section: "skills",
-    pattern:
-      /^(?:#+\s*)?(?:skills?|technical\s+skills?|core\s+competencies|tech\s+stack|technologies|tools\s*(?:&|and)\s*frameworks)\s*:?$/i,
+      /^(?:#+\s*)?(?:experience|work\s+experience|internships?|employment|career\s+history|work\s+history|positions?\s+of\s+responsibility)\s*:?$/i,
   },
   {
     section: "projects",
     pattern:
-      /^(?:#+\s*)?(?:projects?|selected\s+projects?|personal\s+projects?|key\s+projects?|academic\s+projects?|open\s+source)\s*:?$/i,
+      /^(?:#+\s*)?(?:projects?|selected\s+projects?|personal\s+projects?|key\s+projects?|technical\s+projects?|academic\s+projects?|open\s+source)\s*:?$/i,
+  },
+  {
+    section: "skills",
+    pattern:
+      /^(?:#+\s*)?(?:skills?(?:\s*(?:&|and)\s*(?:expertise|tools))?|technical\s+skills?(?:\s*(?:&|and)\s*tools?)?|core\s+competencies|tech\s+stack|technologies|tools\s*(?:&|and)\s*frameworks)\s*:?$/i,
+  },
+  {
+    section: "achievements",
+    pattern:
+      /^(?:#+\s*)?(?:achievements?|key\s+achievements?|honors?(?:\s*(?:&|and)\s*awards?)?|awards?|accomplishments?)\s*:?$/i,
+  },
+  {
+    section: "profile",
+    pattern:
+      /^(?:#+\s*)?(?:profile|summary|professional\s+summary|about(?:\s+me)?|objective|career\s+objective)\s*:?$/i,
+  },
+  {
+    section: "certifications",
+    pattern:
+      /^(?:#+\s*)?(?:certifications?|certificates?|licenses?\s*(?:&|and)\s*certifications?|courses?\s*(?:&|and)\s*certifications?)\s*:?$/i,
   },
   {
     section: "interests",
     pattern:
-      /^(?:#+\s*)?(?:interests?|research\s+interests?|areas?\s+of\s+interest|domain\s+interests?|looking\s+for)\s*:?$/i,
+      /^(?:#+\s*)?(?:interests?|research\s+interests?|areas?\s+of\s+interest|domain\s+interests?|hobbies(?:\s*(?:&|and)\s*interests?)?|looking\s+for)\s*:?$/i,
   },
 ];
+
+export function isSectionHeader(value: string): boolean {
+  const cleaned = value.replace(/\s+/g, " ").trim();
+  if (!cleaned || cleaned.length > 60) return false;
+  return SECTION_HEADINGS.some((heading) => heading.pattern.test(cleaned));
+}
+
+export function preprocessCvText(rawText: string): string {
+  if (!rawText) return "";
+  const rawLines = rawText.replace(/\r\n/g, "\n").split("\n");
+  const joinedLines: string[] = [];
+
+  for (const rawLine of rawLines) {
+    const line = rawLine.replace(/[ \t]+/g, " ").trim();
+    if (!line || /^[-_=*~]{3,}$/.test(line)) {
+      continue;
+    }
+
+    if (joinedLines.length > 0) {
+      const prev = joinedLines[joinedLines.length - 1];
+      const shouldJoin =
+        !isSectionHeader(prev) &&
+        !isSectionHeader(line) &&
+        !/[.!?:|]$/.test(prev) &&
+        !/[|@]/.test(line) &&
+        !/\b(?:https?:\/\/|linkedin\.com|github\.com)\b/i.test(line) &&
+        /^[a-z]/.test(line) &&
+        !/^[•·◦▪▸*-]/.test(line) &&
+        !/^[a-z][a-z\s&/+]{1,28}\s*:/.test(line);
+
+      if (shouldJoin) {
+        joinedLines[joinedLines.length - 1] = `${prev} ${line}`;
+        continue;
+      }
+    }
+
+    joinedLines.push(line);
+  }
+
+  return joinedLines.join("\n");
+}
 
 const INLINE_SECTION_PREFIXES: Array<{ section: Exclude<CvSection, "none">; pattern: RegExp }> = [
   { section: "education", pattern: /^(?:education|college|university)\s*:\s*(.+)$/i },
@@ -303,16 +362,21 @@ export function deduplicateFacts(facts: ExtractedFact[]): ExtractedFact[] {
 
 export function filterVerifiedFacts(
   candidates: ExtractedFact[],
-  sourceText: string
+  sourceText: string,
+  normalizedText?: string
 ): ExtractedFact[] {
   const verified: ExtractedFact[] = [];
   for (const fact of candidates) {
     const snippet = fact.source_snippet.trim();
-    if (!snippet || !sourceText.includes(snippet)) {
+    const matchesSource =
+      Boolean(snippet) &&
+      (sourceText.includes(snippet) ||
+        Boolean(normalizedText && normalizedText.includes(snippet)));
+    if (!matchesSource) {
       continue;
     }
     const normalizedValue = normalizeFactValue(fact.type, fact.value);
-    if (!normalizedValue) continue;
+    if (!normalizedValue || isSectionHeader(normalizedValue)) continue;
     verified.push({
       type: fact.type,
       value: normalizedValue,
@@ -543,8 +607,11 @@ export function extractFactsHeuristic(
 ): ExtractedFact[] {
   if (!text.trim()) return [];
 
+  const preprocessed = preprocessCvText(text);
+  if (!preprocessed) return [];
+
   const collected: ExtractedFact[] = [];
-  const rawLines = text.split(/\r?\n/);
+  const rawLines = preprocessed.split("\n");
   let currentSection: CvSection = "none";
 
   for (const rawLine of rawLines) {
@@ -560,6 +627,14 @@ export function extractFactsHeuristic(
     const inline = detectInlineSection(line);
     const activeSection = inline ? inline.section : currentSection;
     const content = inline ? inline.rest : line;
+
+    if (
+      activeSection === "achievements" ||
+      activeSection === "profile" ||
+      activeSection === "certifications"
+    ) {
+      continue;
+    }
 
     // 1. Canonical and DB institution matching across lines
     let matchedInstitutionOnLine = false;
@@ -692,7 +767,7 @@ export function extractFactsHeuristic(
     }
   }
 
-  return filterVerifiedFacts(collected, text);
+  return filterVerifiedFacts(collected, text, preprocessed);
 }
 
 export async function extractFactsWithMeta(
