@@ -2,16 +2,18 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
+import { cn } from "@/lib/utils";
 
 interface TooltipProps {
   content: string;
   children: React.ReactNode;
+  className?: string;
 }
 
 const TOOLTIP_OFFSET_PX = 6;
 const VIEWPORT_MARGIN_PX = 10;
 
-export function Tooltip({ content, children }: TooltipProps) {
+export function Tooltip({ content, children, className }: TooltipProps) {
   const [open, setOpen] = React.useState(false);
   const [mounted, setMounted] = React.useState(false);
   const [coords, setCoords] = React.useState<{ top: number; left: number }>({
@@ -77,7 +79,7 @@ export function Tooltip({ content, children }: TooltipProps) {
   return (
     <span
       ref={wrapperRef}
-      className="inline-flex"
+      className={cn("inline-flex", className)}
       onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => setOpen(false)}
       onFocus={() => setOpen(true)}
