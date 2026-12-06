@@ -380,6 +380,23 @@ export const TECH_TERMS = [
   "Pytest",
 ] as const;
 
+const SKILL_ALIASES: Record<string, string> = {
+  "google bigquery": "BigQuery",
+  bigquery: "BigQuery",
+  "react.js": "React",
+  reactjs: "React",
+  react: "React",
+  node: "Node.js",
+  nodejs: "Node.js",
+  "node.js": "Node.js",
+  express: "Express.js",
+  "express.js": "Express.js",
+  postgres: "PostgreSQL",
+  postgresql: "PostgreSQL",
+  nextjs: "Next.js",
+  golang: "Go",
+};
+
 const TECH_TERM_MAP = new Map<string, string>(
   TECH_TERMS.map((term) => [term.toLowerCase(), term])
 );
@@ -563,11 +580,29 @@ export function canonicalizeInstitution(value: string): string {
   return collapseWhitespace(result);
 }
 
+export function hasUnbalancedBrackets(value: string): boolean {
+  const stack: string[] = [];
+  const pairs: Record<string, string> = { ")": "(", "]": "[" };
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i];
+    if (ch === "(" || ch === "[") {
+      stack.push(ch);
+    } else if (ch === ")" || ch === "]") {
+      if (stack.pop() !== pairs[ch]) {
+        return true;
+      }
+    }
+  }
+  return stack.length > 0;
+}
+
 export function normalizeFactValue(type: FactType, rawValue: string): string {
   let cleaned = stripLeadingDecorations(collapseWhitespace(rawValue));
   cleaned = cleaned.replace(/[,;:\s]+$/, "").trim();
   if (type === "education") {
     cleaned = canonicalizeInstitution(cleaned);
+  } else if (type === "skill") {
+    cleaned = canonicalizeSkill(cleaned);
   }
   return cleaned;
 }
@@ -598,6 +633,7 @@ export function isFragmentValue(type: FactType, value: string): boolean {
   if (!trimmed) return true;
   if (trimmed.length > 120) return true;
   if (/^[a-z].*\.$/.test(trimmed)) return true;
+  if (hasUnbalancedBrackets(trimmed)) return true;
 
   const isAllowlistedSkill =
     type === "skill" && TECH_TERM_MAP.has(trimmed.toLowerCase());
@@ -679,24 +715,33 @@ function sanitizeVerifiedFact(
     return null;
   }
 
-  let value = normalizeFactValue(fact.type, fact.value);
+  let targetType: FactType = fact.type;
+  let value = normalizeFactValue(targetType, fact.value);
   if (!value || isSectionHeader(value)) {
     return null;
   }
 
-  if (fact.type === "skill") {
+  if (targetType === "skill") {
     const snippetSection = resolveSectionForSnippet(snippet, normalizedText);
-    const fromSkillOrCoursework =
-      snippetSection === "skills" ||
-      /coursework/i.test(snippet) ||
-      /^(?:languages?|frameworks?|tools?|databases?|libraries|tech\s*stack)\s*:/i.test(
-        snippet
-      );
-    if (!isValidSkillValue(value, fromSkillOrCoursework)) {
-      return null;
+    const isCourseworkSnippet =
+      /^(?:[-•·◦▪*]+\s*)?(?:relevant\s+)?coursework\s*:/i.test(snippet) ||
+      (snippetSection === "education" && /coursework/i.test(snippet));
+
+    if (isCourseworkSnippet) {
+      targetType = "coursework";
+      value = stripLeadingDecorations(collapseWhitespace(fact.value)).replace(/[.]+$/, "").trim();
+    } else {
+      const fromSkillList =
+        snippetSection === "skills" ||
+        /^(?:languages?|frameworks?|tools?|databases?|libraries|tech\s*stack)\s*:/i.test(
+          snippet
+        );
+      if (!isValidSkillValue(value, fromSkillList)) {
+        return null;
+      }
+      value = canonicalizeSkill(value);
     }
-    value = canonicalizeSkill(value);
-  } else if (fact.type === "company") {
+  } else if (targetType === "company") {
     if (isProductFalsePositiveCompany(value, snippet)) {
       return null;
     }
@@ -705,7 +750,7 @@ function sanitizeVerifiedFact(
       return null;
     }
     value = accepted;
-  } else if (fact.type === "project") {
+  } else if (targetType === "project") {
     if (
       LABEL_COLON_LINE.test(value) ||
       BULLET_VERB_LINE.test(value) ||
@@ -716,12 +761,12 @@ function sanitizeVerifiedFact(
     value = cleanProjectTitle(value);
   }
 
-  if (!value || isSectionHeader(value) || isFragmentValue(fact.type, value)) {
+  if (!value || isSectionHeader(value) || isFragmentValue(targetType, value)) {
     return null;
   }
 
   return {
-    type: fact.type,
+    type: targetType,
     value,
     source_snippet: snippet,
   };
@@ -931,17 +976,54 @@ function canonicalizeSkill(token: string): string {
   const cleaned = stripLeadingDecorations(collapseWhitespace(token))
     .replace(/[,;:\s]+$/, "")
     .trim();
-  const known = TECH_TERM_MAP.get(cleaned.toLowerCase());
+  const lower = cleaned.toLowerCase();
+  const aliased = SKILL_ALIASES[lower];
+  if (aliased) return aliased;
+  const known = TECH_TERM_MAP.get(lower);
   return known ?? cleaned;
 }
 
+function splitOutsideParentheses(
+  input: string,
+  separators: Set<string> = new Set([",", "|", ";", "•", "·", "◦", "▪"])
+): string[] {
+  const parts: string[] = [];
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let current = "";
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === "(") parenDepth++;
+    else if (ch === ")" && parenDepth > 0) parenDepth--;
+    else if (ch === "[") bracketDepth++;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth--;
+
+    if (parenDepth === 0 && bracketDepth === 0 && separators.has(ch)) {
+      const trimmed = current.trim();
+      if (trimmed) parts.push(trimmed);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+
+  const tail = current.trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
 export function isValidSkillValue(rawValue: string, fromSkillList: boolean): boolean {
+  if (hasUnbalancedBrackets(rawValue)) return false;
   const value = canonicalizeSkill(rawValue);
+  if (hasUnbalancedBrackets(value)) return false;
+
   const lower = value.toLowerCase();
   if (!value) return false;
   if (isSectionHeader(value) || SKILL_STOPWORDS.has(lower)) return false;
 
-  const isAllowlisted = TECH_TERM_MAP.has(lower);
+  const isAllowlisted =
+    TECH_TERM_MAP.has(lower) || Object.prototype.hasOwnProperty.call(SKILL_ALIASES, lower);
   if (isAllowlisted) {
     if (SINGLE_CHAR_TECH.has(lower) && !fromSkillList) {
       return false;
@@ -959,23 +1041,73 @@ export function isValidSkillValue(rawValue: string, fromSkillList: boolean): boo
   return true;
 }
 
-function splitSkillListLine(rawLine: string): string[] {
+function splitSkillListLine(rawLine: string): {
+  kind: "skill" | "coursework";
+  tokens: string[];
+} {
   const labeledMatch = rawLine.match(
     /^(?:[-•·◦▪*]+\s*)?([A-Za-z0-9 &/+()-]{2,35}):\s*(.+)$/
   );
   let body = rawLine;
+  let kind: "skill" | "coursework" = "skill";
+
   if (labeledMatch) {
     const label = labeledMatch[1].trim().toLowerCase();
     if (/^(?:soft\s+skills|contact|email|phone|links?)$/i.test(label)) {
-      return [];
+      return { kind: "skill", tokens: [] };
+    }
+    if (/^(?:(?:relevant\s+)?coursework|core\s+(?:cs\s+)?subjects?)$/i.test(label)) {
+      kind = "coursework";
     }
     body = labeledMatch[2];
   }
 
-  return body
-    .split(/[,|;•·◦▪]+/)
-    .map((part) => canonicalizeSkill(part))
-    .filter((token) => isValidSkillValue(token, true));
+  const topChunks = splitOutsideParentheses(body);
+  if (kind === "coursework") {
+    const courseworkTokens = topChunks
+      .map((part) => stripLeadingDecorations(collapseWhitespace(part)).replace(/[.]+$/, "").trim())
+      .filter(
+        (token) =>
+          token.length >= 3 &&
+          token.length <= 60 &&
+          !hasUnbalancedBrackets(token) &&
+          !isSectionHeader(token) &&
+          !SKILL_STOPWORDS.has(token.toLowerCase())
+      );
+    return { kind: "coursework", tokens: courseworkTokens };
+  }
+
+  const expanded: string[] = [];
+  for (const chunk of topChunks) {
+    if (hasUnbalancedBrackets(chunk)) {
+      continue;
+    }
+
+    const outerInnerMatch = chunk.match(/^([^()]+?)\s*\(([^()]+)\)$/);
+    if (outerInnerMatch?.[1] && outerInnerMatch?.[2]) {
+      const outer = canonicalizeSkill(outerInnerMatch[1]);
+      if (isValidSkillValue(outer, true)) {
+        expanded.push(outer);
+      }
+      for (const innerPart of splitOutsideParentheses(
+        outerInnerMatch[2],
+        new Set([",", "|", ";", "/"])
+      )) {
+        const inner = canonicalizeSkill(innerPart);
+        if (isValidSkillValue(inner, true)) {
+          expanded.push(inner);
+        }
+      }
+      continue;
+    }
+
+    const token = canonicalizeSkill(chunk);
+    if (isValidSkillValue(token, true)) {
+      expanded.push(token);
+    }
+  }
+
+  return { kind: "skill", tokens: expanded };
 }
 
 function extractSkillsFromParentheses(line: string): string[] {
@@ -1213,19 +1345,20 @@ function parseEducationLine(
   );
   if (courseworkMatch?.[1]) {
     const coursework: ExtractedFact[] = [];
-    for (const part of courseworkMatch[1].split(/[,|;•·◦▪]+/)) {
+    for (const part of splitOutsideParentheses(courseworkMatch[1])) {
       const course = stripLeadingDecorations(collapseWhitespace(part))
         .replace(/[.]+$/, "")
         .trim();
       if (
         course.length >= 3 &&
         course.length <= 60 &&
+        !hasUnbalancedBrackets(course) &&
         !isSectionHeader(course) &&
         !SKILL_STOPWORDS.has(course.toLowerCase())
       ) {
         coursework.push({
-          type: "skill",
-          value: canonicalizeSkill(course),
+          type: "coursework",
+          value: course,
           source_snippet: sourceLine,
         });
       }
@@ -1481,6 +1614,9 @@ export function extractFactsHeuristic(
       );
       collected.push(...education);
       deferredCoursework.push(...coursework);
+      if (coursework.length > 0 && education.length === 0) {
+        continue;
+      }
     }
 
     // 2. Company extraction strictly from Experience section entry headers
@@ -1500,9 +1636,10 @@ export function extractFactsHeuristic(
 
     // 3. Skills extraction (Skills section lists, project parentheses, and TECH_TERMS allowlist)
     if (activeSection === "skills") {
-      for (const token of splitSkillListLine(content)) {
+      const parsedSkills = splitSkillListLine(content);
+      for (const token of parsedSkills.tokens) {
         collected.push({
-          type: "skill",
+          type: parsedSkills.kind,
           value: token,
           source_snippet: line,
         });
@@ -1517,14 +1654,17 @@ export function extractFactsHeuristic(
       }
       const matchedOnLine: string[] = [];
       for (const tech of MULTI_CHAR_TECH_TERMS) {
-        const covered = matchedOnLine.some((prev) =>
-          prev.toLowerCase().includes(tech.toLowerCase())
+        const canonicalTech = canonicalizeSkill(tech);
+        const covered = matchedOnLine.some(
+          (prev) =>
+            prev.toLowerCase() === canonicalTech.toLowerCase() ||
+            prev.toLowerCase().includes(tech.toLowerCase())
         );
         if (!covered && matchTechTerm(content, tech)) {
           matchedOnLine.push(tech);
           collected.push({
             type: "skill",
-            value: tech,
+            value: canonicalTech,
             source_snippet: line,
           });
         }

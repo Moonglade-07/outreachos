@@ -280,15 +280,27 @@ describe("sample-cv.txt quality regression checks", () => {
       "Python",
       "TypeScript",
       "Google Sheets",
-      "Google BigQuery",
+      "BigQuery",
       "GCP",
-      "Data Structures",
     ]) {
       assert.ok(
         skills.includes(expectedSkill),
         `Expected skill "${expectedSkill}" in ${JSON.stringify(skills)}`
       );
     }
+    assert.ok(!skills.includes("Google BigQuery"));
+    assert.ok(!skills.includes("Data Structures"));
+    assert.ok(!skills.includes("Operating Systems"));
+
+    const coursework = facts
+      .filter((f) => f.type === "coursework")
+      .map((f) => f.value);
+    assert.deepEqual(coursework, [
+      "Data Structures",
+      "Algorithms",
+      "Operating Systems",
+    ]);
+
     for (const blocked of [
       "engineering",
       "design",
@@ -348,6 +360,51 @@ describe("sample-cv.txt quality regression checks", () => {
         ].includes(fact.value.toUpperCase())
       );
     }
+  });
+
+  it("splits skills cleanly around parentheses, merges aliases, drops unbalanced brackets, and isolates coursework", () => {
+    const vocab = loadDbVocabulary();
+    const cv = `Education
+IIT Bombay
+Relevant Coursework: DSA, DBMS, Operating Systems, Computer Networks, OOP & Design Patterns, Machine Learning
+
+Skills
+Mobile: Android (Jetpack Compose, Room, Retrofit)
+Web: React.js, React, Node.js, Node, Broken (Unclosed
+Data: Google BigQuery, BigQuery`;
+
+    const facts = extractFactsHeuristic(cv, vocab);
+    const skills = facts
+      .filter((f) => f.type === "skill")
+      .map((f) => f.value);
+    const coursework = facts
+      .filter((f) => f.type === "coursework")
+      .map((f) => f.value);
+
+    for (const expected of [
+      "Android",
+      "Jetpack Compose",
+      "Room",
+      "Retrofit",
+      "React",
+      "Node.js",
+      "BigQuery",
+    ]) {
+      assert.ok(skills.includes(expected), `Expected ${expected} in ${JSON.stringify(skills)}`);
+    }
+    assert.equal(skills.filter((s) => s === "React").length, 1);
+    assert.equal(skills.filter((s) => s === "Node.js").length, 1);
+    assert.equal(skills.filter((s) => s === "BigQuery").length, 1);
+    assert.ok(!skills.some((s) => /React\.js|Node$|Google BigQuery|Broken|Unclosed|Machine Learning|Operating Systems|DBMS|DSA/.test(s)));
+
+    assert.deepEqual(coursework, [
+      "DSA",
+      "DBMS",
+      "Operating Systems",
+      "Computer Networks",
+      "OOP & Design Patterns",
+      "Machine Learning",
+    ]);
   });
 
   it("applies header, fragment, product-company, and stopword filters to Ollama results and sets num_ctx 4096", async () => {

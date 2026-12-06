@@ -15,6 +15,7 @@ export const FACT_TYPES = [
   "skill",
   "interest",
   "project",
+  "coursework",
 ] as const;
 export type FactType = (typeof FACT_TYPES)[number];
 

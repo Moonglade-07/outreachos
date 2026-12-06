@@ -13,8 +13,17 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { FACT_TYPES, type FactType } from "@/db/schema";
+import type { FactType } from "@/db/schema";
 import type { ExtractedFact } from "@/lib/extract";
+
+export const REVIEW_FACT_TYPES = [
+  "education",
+  "company",
+  "skill",
+  "interest",
+  "project",
+] as const;
+export type ReviewFactType = Exclude<FactType, "coursework">;
 
 interface FactReviewProps {
   facts: ExtractedFact[];
@@ -25,7 +34,7 @@ interface FactReviewProps {
 }
 
 const GROUP_META: Record<
-  FactType,
+  ReviewFactType,
   { label: string; placeholder: string }
 > = {
   education: {
@@ -59,7 +68,9 @@ export function FactReview({
 }: FactReviewProps) {
   const [editingIndex, setEditingIndex] = React.useState<number | null>(null);
   const [editingValue, setEditingValue] = React.useState("");
-  const [newValues, setNewValues] = React.useState<Record<FactType, string>>({
+  const [newValues, setNewValues] = React.useState<
+    Record<ReviewFactType, string>
+  >({
     education: "",
     company: "",
     skill: "",
@@ -103,7 +114,7 @@ export function FactReview({
     setSavedNotice(null);
   }
 
-  function handleAdd(type: FactType) {
+  function handleAdd(type: ReviewFactType) {
     const raw = newValues[type].trim();
     if (!raw) return;
 
@@ -206,7 +217,7 @@ export function FactReview({
         ) : null}
 
         <div className="space-y-4">
-          {FACT_TYPES.map((type) => {
+          {REVIEW_FACT_TYPES.map((type) => {
             const indexedItems = facts
               .map((fact, index) => ({ fact, index }))
               .filter((item) => item.fact.type === type);
