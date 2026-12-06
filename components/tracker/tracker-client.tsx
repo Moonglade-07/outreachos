@@ -202,6 +202,19 @@ function SortableTrackerCard({
           ))}
         </select>
       </div>
+
+      {(columnKey === "sent_test" || columnKey === "followup") && (
+        <div className="mt-2 flex justify-end">
+          <Link
+            href={`/drafts/${item.founderId}?followup=1`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex h-7 items-center rounded-md border border-input bg-background px-2.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
+          >
+            Draft follow-up
+          </Link>
+        </div>
+      )}
     </div>
   );
 }
@@ -862,6 +875,15 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
                     Founder profile
                     <ExternalLink className="h-3 w-3" />
                   </Link>
+                  {(getTrackerColumn(selectedItem) === "sent_test" ||
+                    getTrackerColumn(selectedItem) === "followup") && (
+                    <Link
+                      href={`/drafts/${selectedItem.founderId}?followup=1`}
+                      className="inline-flex h-7 items-center rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted"
+                    >
+                      Draft follow-up
+                    </Link>
+                  )}
                 </div>
               </div>
 

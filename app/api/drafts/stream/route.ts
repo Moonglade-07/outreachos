@@ -13,6 +13,7 @@ const streamRequestSchema = z.object({
   founderId: z.coerce.number().int().positive(),
   tone: draftToneSchema.default("casual"),
   mode: z.enum(["template", "ollama"]).optional().default("template"),
+  followup: z.boolean().optional().default(false),
   userName: z.string().trim().min(1).max(120).optional(),
   ollamaUrl: z.string().trim().max(240).optional(),
 });
@@ -38,7 +39,7 @@ export async function POST(request: Request) {
   }
 
   const user = await getOrCreateUser();
-  const { founderId, tone, mode, userName, ollamaUrl } = parsed.data;
+  const { founderId, tone, mode, followup, userName, ollamaUrl } = parsed.data;
 
   const founderExists = db
     .select({ id: founders.id })
@@ -89,6 +90,7 @@ export async function POST(request: Request) {
           founderId,
           tone,
           mode,
+          followup,
           userName: cleanUserName ?? user.name,
           ollamaUrl,
           signal: abortController.signal,

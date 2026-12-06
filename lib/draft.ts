@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "../db/index.ts";
 import { drafts, outreach, type DraftStoredPayload } from "../db/schema.ts";
 import { checkDraft } from "./claim-guard.ts";
@@ -10,6 +10,7 @@ import {
   type DraftGenerationMethod,
   type DraftSentence,
   type DraftTone,
+  type EvidenceRef,
   type StructuredDraft,
 } from "./draft-types.ts";
 import {
@@ -30,6 +31,7 @@ export interface GenerateDraftOptions {
   founderId: number;
   tone: DraftTone;
   mode?: DraftRequestedMode;
+  followup?: boolean;
   userName?: string;
   ollamaUrl?: string;
   model?: string;
@@ -52,6 +54,7 @@ export interface GenerateDraftResult {
   durationMs: number;
   noDirectOverlap: boolean;
   tone: DraftTone;
+  isFollowup: boolean;
 }
 
 export async function isLocalModelAvailable(
@@ -121,9 +124,11 @@ function buildSharedPairSentence(
 function buildRemainingUserSentence(
   context: EvidenceBundle,
   usedUserIds: Set<string>,
-  tone: DraftTone
+  tone: DraftTone,
+  selectedOnly = false
 ): DraftSentence | null {
-  const remaining = context.items.filter(
+  const pool = selectedOnly ? context.selectedItems : context.items;
+  const remaining = pool.filter(
     (item) => item.side === "user" && !usedUserIds.has(item.id)
   );
   const eduItem = remaining.find((item) => item.kind === "education");
@@ -151,6 +156,9 @@ function buildRemainingUserSentence(
   }
 
   if (picked.length === 0) {
+    if (selectedOnly) {
+      return null;
+    }
     return {
       text: "I am looking for a summer software engineering internship.",
       kind: "neutral",
@@ -176,15 +184,17 @@ function buildRemainingUserSentence(
 function buildStartupContextSentence(
   context: EvidenceBundle,
   startupName: string,
-  tone: DraftTone
+  tone: DraftTone,
+  selectedOnly = false
 ): DraftSentence | null {
-  const sectorItem = context.items.find(
+  const pool = selectedOnly ? context.selectedItems : context.items;
+  const sectorItem = pool.find(
     (item) => item.side === "startup" && item.kind === "sector"
   );
-  const whyGoodItem = context.items.find(
+  const whyGoodItem = pool.find(
     (item) => item.side === "startup" && item.kind === "why_good"
   );
-  const cityItem = context.items.find(
+  const cityItem = pool.find(
     (item) => item.side === "startup" && item.kind === "city"
   );
 
@@ -482,11 +492,191 @@ export function buildTemplateDraft(
   };
 }
 
+/**
+ * Restrict an evidence bundle strictly to the evidence IDs cited by an earlier draft
+ * so follow-ups never introduce facts that were not part of the original note.
+ */
+export function restrictEvidenceBundle(
+  context: EvidenceBundle,
+  allowedEvidence: EvidenceRef[]
+): EvidenceBundle {
+  const allowedIds = new Set(allowedEvidence.map((item) => item.id));
+  const liveById = new Map(context.items.map((item) => [item.id, item]));
+
+  const keptItems: EvidenceItem[] = [];
+  for (const ref of allowedEvidence) {
+    const live = liveById.get(ref.id);
+    if (live) {
+      keptItems.push(live);
+    } else {
+      keptItems.push({ ...ref });
+    }
+  }
+
+  const keptShared = context.shared.filter(
+    (pair) =>
+      allowedIds.has(pair.userItem.id) && allowedIds.has(pair.founderItem.id)
+  );
+  const keptTopicFacts = context.topicFacts.filter(
+    (topic) =>
+      allowedIds.has(topic.targetItem.id) &&
+      (!topic.userItem || allowedIds.has(topic.userItem.id))
+  );
+
+  return {
+    ...context,
+    items: keptItems,
+    selectedItems: keptItems,
+    shared: keptShared,
+    topicFacts: keptTopicFacts,
+    noDirectOverlap: keptShared.length === 0,
+  };
+}
+
+function buildFollowupSharedSentence(pair: SharedEvidencePair): DraftSentence | null {
+  const userText = pair.userItem.text.trim();
+  const ids = [pair.userItem.id, pair.founderItem.id];
+
+  switch (pair.kind) {
+    case "college":
+      return {
+        text: `I originally reached out because we both studied at ${userText}.`,
+        kind: "claim",
+        evidence_ids: ids,
+      };
+    case "company":
+      return {
+        text: `I originally reached out because we both worked at ${userText}.`,
+        kind: "claim",
+        evidence_ids: ids,
+      };
+    case "skill":
+      return {
+        text: `I originally reached out since we both work with ${userText}.`,
+        kind: "claim",
+        evidence_ids: ids,
+      };
+    case "interest":
+      return {
+        text: `We share an interest in ${userText}, which prompted my original note.`,
+        kind: "claim",
+        evidence_ids: ids,
+      };
+    default:
+      return null;
+  }
+}
+
+export function buildFollowupTemplateDraft(
+  context: EvidenceBundle,
+  tone: DraftTone,
+  userName?: string,
+  originalSubject?: string
+): StructuredDraft {
+  const cleanUserName =
+    userName?.trim() || context.user.name.trim() || "Student";
+  const founderFirstName =
+    context.founder.name.trim().split(/\s+/)[0] || context.founder.name.trim();
+  const startupName = context.startup.name.trim();
+
+  const greetingText =
+    tone === "formal"
+      ? `Hello ${founderFirstName},`
+      : `Hi ${founderFirstName},`;
+
+  const cleanOrigSubj = originalSubject?.trim();
+  const subject = cleanOrigSubj
+    ? /^re:\s*/i.test(cleanOrigSubj)
+      ? cleanOrigSubj
+      : `Re: ${cleanOrigSubj}`
+    : tone === "formal"
+      ? `Re: Internship advice inquiry — ${startupName}`
+      : `Re: Quick note about ${startupName}`;
+
+  const timingText =
+    tone === "formal"
+      ? "I wanted to follow up politely on the note I sent about a week ago."
+      : tone === "casual"
+        ? "Following up briefly on the note I sent about a week ago."
+        : "Following up on my note from about a week ago.";
+
+  const sentences: DraftSentence[] = [
+    {
+      text: greetingText,
+      kind: "neutral",
+      evidence_ids: [],
+    },
+    {
+      text: timingText,
+      kind: "neutral",
+      evidence_ids: [],
+    },
+  ];
+
+  // Reference at most one concise reminder strictly from the original draft's evidence
+  const sharedPersonPair = context.shared.find(
+    (pair) => pair.kind !== "sector" && pair.kind !== "city"
+  );
+  let anchorSentence: DraftSentence | null = sharedPersonPair
+    ? buildFollowupSharedSentence(sharedPersonPair)
+    : null;
+
+  if (!anchorSentence) {
+    anchorSentence = buildStartupContextSentence(context, startupName, tone, true);
+  }
+  if (!anchorSentence) {
+    anchorSentence = buildRemainingUserSentence(context, new Set(), tone, true);
+  }
+  if (!anchorSentence) {
+    const founderOrTopicItem = context.selectedItems.find(
+      (item) => item.side !== "user"
+    );
+    if (founderOrTopicItem) {
+      anchorSentence = {
+        text: `I originally reached out around ${founderOrTopicItem.text.trim()} at ${startupName}.`,
+        kind: "claim",
+        evidence_ids: [founderOrTopicItem.id],
+      };
+    }
+  }
+  if (anchorSentence) {
+    sentences.push(anchorSentence);
+  }
+
+  const askText =
+    tone === "formal"
+      ? `If your schedule allows, would you still be open to a brief 15-minute chat about internships at ${startupName}?`
+      : tone === "casual"
+        ? `No pressure at all — if you have a spare moment, would you still be open to a 15-minute chat about internships at ${startupName}?`
+        : `If you have a spare moment, would you be open to a quick 15-minute chat about internships at ${startupName}?`;
+
+  sentences.push({
+    text: askText,
+    kind: "neutral",
+    evidence_ids: [],
+  });
+
+  sentences.push({
+    text:
+      tone === "formal"
+        ? `Thank you for your time.\nSincerely,\n${cleanUserName}`
+        : `Thanks,\n${cleanUserName}`,
+    kind: "neutral",
+    evidence_ids: [],
+  });
+
+  return {
+    subject,
+    sentences,
+  };
+}
+
 function buildDraftPrompt(
   context: EvidenceBundle,
   tone: DraftTone,
   userName: string,
-  corrections?: string
+  corrections?: string,
+  followupInfo?: { isFollowup: boolean; originalSubject?: string }
 ): string {
   const wordTarget = tone === "short" ? "50-70 words" : "90-120 words";
   const founderFirstName =
@@ -507,6 +697,10 @@ function buildDraftPrompt(
 
   const correctionSection = corrections
     ? `\nCORRECTIONS REQUIRED FROM CLAIM GUARD (fix every issue below):\n${corrections}\n`
+    : "";
+
+  const followupRule = followupInfo?.isFollowup
+    ? `\n9. This is a SHORT follow-up nudge sent about a week after an initial note (original subject: "${followupInfo.originalSubject ?? `Quick note about ${context.startup.name}`}"). Use Re: in subject, mention it is a follow-up from about a week ago without assuming the founder read or opened your first message, and cite ONLY the listed evidence IDs.`
     : "";
 
   return [
@@ -534,9 +728,10 @@ function buildDraftPrompt(
     '6. Never state a shared company/skill belongs only to the startup ("<Startup> has a strong background in...").',
     `7. "neutral" sentences ("evidence_ids": []) are strictly greeting, one 15-minute chat ask, thanks, or sign-off with "${userName}".`,
     '8. NO invented entities/numbers, NO flattery ("amazing", "leading", "world-class", "revolutionary"), NO fake prior relationship.',
+    followupRule,
     correctionSection,
   ]
-    .filter((line) => line !== undefined)
+    .filter((line) => line !== undefined && line !== "")
     .join("\n");
 }
 
@@ -711,7 +906,58 @@ export async function generateDraft(
   options: GenerateDraftOptions
 ): Promise<GenerateDraftResult> {
   const startMs = performance.now();
-  const context = buildEvidence(options.userId, options.founderId);
+  const baseContext = buildEvidence(options.userId, options.founderId);
+  const isFollowup = Boolean(options.followup);
+
+  let originalSubject: string | undefined;
+  let context: EvidenceBundle = baseContext;
+
+  if (isFollowup) {
+    const priorDraftRows = db
+      .select({
+        id: drafts.id,
+        subject: drafts.subject,
+        evidence: drafts.evidence,
+      })
+      .from(drafts)
+      .where(
+        and(
+          eq(drafts.userId, options.userId),
+          eq(drafts.founderId, options.founderId)
+        )
+      )
+      .orderBy(desc(drafts.id))
+      .all();
+
+    const originalRow =
+      priorDraftRows.find((row) => {
+        const ev = row.evidence;
+        return (
+          typeof ev === "object" &&
+          ev !== null &&
+          !Array.isArray(ev) &&
+          "version" in ev &&
+          (ev as DraftStoredPayload).version === 2 &&
+          !(ev as DraftStoredPayload).isFollowup
+        );
+      }) ?? priorDraftRows[0];
+
+    if (originalRow) {
+      originalSubject = originalRow.subject;
+      const ev = originalRow.evidence;
+      if (
+        typeof ev === "object" &&
+        ev !== null &&
+        !Array.isArray(ev) &&
+        "version" in ev &&
+        (ev as DraftStoredPayload).version === 2
+      ) {
+        const stored = ev as DraftStoredPayload;
+        context = restrictEvidenceBundle(baseContext, stored.evidenceUsed ?? []);
+      }
+    }
+  }
+
   const cleanUserName =
     options.userName?.trim() || context.user.name.trim() || "Student";
   const allowedNames = buildAllowedNames(
@@ -731,8 +977,18 @@ export async function generateDraft(
 
   if (requestedMode === "ollama") {
     try {
-      options.onStatus?.("Generating draft with local model...");
-      const prompt1 = buildDraftPrompt(context, options.tone, cleanUserName);
+      options.onStatus?.(
+        isFollowup
+          ? "Generating follow-up draft with local model..."
+          : "Generating draft with local model..."
+      );
+      const prompt1 = buildDraftPrompt(
+        context,
+        options.tone,
+        cleanUserName,
+        undefined,
+        { isFollowup, originalSubject }
+      );
       const attempt1 = await callOllamaGenerate({
         ollamaUrl,
         model,
@@ -770,7 +1026,8 @@ export async function generateDraft(
             context,
             options.tone,
             cleanUserName,
-            correctionText
+            correctionText,
+            { isFollowup, originalSubject }
           );
           const attempt2 = await callOllamaGenerate({
             ollamaUrl,
@@ -823,7 +1080,14 @@ export async function generateDraft(
   }
 
   if (!chosenDraft) {
-    chosenDraft = buildTemplateDraft(context, options.tone, cleanUserName);
+    chosenDraft = isFollowup
+      ? buildFollowupTemplateDraft(
+          context,
+          options.tone,
+          cleanUserName,
+          originalSubject
+        )
+      : buildTemplateDraft(context, options.tone, cleanUserName);
   }
 
   const finalCheck = checkDraft(chosenDraft, context.items, allowedNames, {
@@ -844,6 +1108,7 @@ export async function generateDraft(
     evidenceUsed: context.selectedItems,
     flags: finalCheck.flags,
     fallbackReason,
+    isFollowup,
   };
 
   const inserted = db.transaction((tx) => {
@@ -865,7 +1130,7 @@ export async function generateDraft(
     }
 
     const nowIso = new Date().toISOString();
-    const existingOutreach = tx
+    const existingNonDemo = tx
       .select({
         id: outreach.id,
         status: outreach.status,
@@ -880,6 +1145,26 @@ export async function generateDraft(
       )
       .limit(1)
       .all()[0];
+
+    const existingOutreach =
+      existingNonDemo ??
+      (isFollowup
+        ? tx
+            .select({
+              id: outreach.id,
+              status: outreach.status,
+            })
+            .from(outreach)
+            .where(
+              and(
+                eq(outreach.userId, context.user.id),
+                eq(outreach.founderId, context.founder.id)
+              )
+            )
+            .orderBy(desc(outreach.id))
+            .limit(1)
+            .all()[0]
+        : undefined);
 
     if (!existingOutreach) {
       tx.insert(outreach)
@@ -922,5 +1207,6 @@ export async function generateDraft(
     durationMs,
     noDirectOverlap: context.noDirectOverlap,
     tone: options.tone,
+    isFollowup,
   };
 }

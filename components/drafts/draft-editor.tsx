@@ -62,6 +62,7 @@ interface DraftEditorClientProps {
   noDirectOverlap: boolean;
   testRecipientConfigured: boolean;
   localModelAvailable: boolean;
+  isFollowup?: boolean;
 }
 
 function buildClientAllowedNames(
@@ -137,6 +138,7 @@ export function DraftEditorClient({
   noDirectOverlap,
   testRecipientConfigured,
   localModelAvailable,
+  isFollowup = false,
 }: DraftEditorClientProps) {
   const [tone, setTone] = React.useState<DraftTone>(
     initialDraft?.tone ?? "casual"
@@ -350,8 +352,12 @@ export function DraftEditorClient({
       setIsStreaming(true);
       setStreamStatus(
         requestedMode === "ollama"
-          ? "Running local AI model..."
-          : "Generating template draft..."
+          ? isFollowup
+            ? "Drafting follow-up with local AI model..."
+            : "Running local AI model..."
+          : isFollowup
+            ? "Generating follow-up draft..."
+            : "Generating template draft..."
       );
       setStreamTokens("");
       setStreamError(null);
@@ -367,6 +373,7 @@ export function DraftEditorClient({
             founderId,
             tone: requestedTone,
             mode: requestedMode,
+            followup: isFollowup,
             userName: requestedName.trim() || undefined,
           }),
         });
@@ -484,7 +491,7 @@ export function DraftEditorClient({
         }
       }
     },
-    [founderId]
+    [founderId, isFollowup]
   );
 
   React.useEffect(() => {
@@ -535,11 +542,15 @@ export function DraftEditorClient({
             <CardHeader>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <CardTitle className="text-lg">Compose & edit draft</CardTitle>
+                  <CardTitle className="text-lg">
+                    {isFollowup ? "Compose follow-up draft" : "Compose & edit draft"}
+                  </CardTitle>
                   <CardDescription>
-                    {draftNoOverlap
-                      ? "No direct overlap — grounded strictly on topic facts."
-                      : "Built from your top verified shared facts."}
+                    {isFollowup
+                      ? "Short follow-up referencing only your original draft's evidence."
+                      : draftNoOverlap
+                        ? "No direct overlap — grounded strictly on topic facts."
+                        : "Built from your top verified shared facts."}
                   </CardDescription>
                 </div>
 

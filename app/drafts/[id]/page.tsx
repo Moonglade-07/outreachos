@@ -18,7 +18,7 @@ import {
 import { db } from "@/db";
 import { drafts, founders, startups, type DraftStoredPayload } from "@/db/schema";
 import { TEST_RECIPIENT } from "@/lib/config";
-import { isLocalModelAvailable } from "@/lib/draft";
+import { isLocalModelAvailable, restrictEvidenceBundle } from "@/lib/draft";
 import { buildEvidence } from "@/lib/evidence";
 import { getSessionUser } from "@/lib/session";
 
@@ -26,6 +26,7 @@ export const dynamic = "force-dynamic";
 
 interface DraftPageProps {
   params: { id: string };
+  searchParams?: { followup?: string | string[] };
 }
 
 function isStoredPayload(
@@ -40,11 +41,18 @@ function isStoredPayload(
   );
 }
 
-export default async function DraftPage({ params }: DraftPageProps) {
+export default async function DraftPage({
+  params,
+  searchParams,
+}: DraftPageProps) {
   if (!/^\d+$/.test(params.id)) {
     notFound();
   }
   const founderId = Number.parseInt(params.id, 10);
+  const followupParam = Array.isArray(searchParams?.followup)
+    ? searchParams?.followup[0]
+    : searchParams?.followup;
+  const isFollowup = followupParam === "1" || followupParam === "true";
 
   const founderRow = db
     .select({
@@ -107,7 +115,7 @@ export default async function DraftPage({ params }: DraftPageProps) {
 
   const evidenceContext = buildEvidence(user.id, founderId);
 
-  const latestDraftRow = db
+  const recentDraftRows = db
     .select({
       id: drafts.id,
       subject: drafts.subject,
@@ -118,16 +126,27 @@ export default async function DraftPage({ params }: DraftPageProps) {
     .from(drafts)
     .where(and(eq(drafts.userId, user.id), eq(drafts.founderId, founderId)))
     .orderBy(desc(drafts.id))
-    .limit(1)
-    .all()[0];
+    .limit(10)
+    .all();
+
+  const initialDraftRow = recentDraftRows.find(
+    (row) => isStoredPayload(row.evidence) && !row.evidence.isFollowup
+  );
+  const followupDraftRow = recentDraftRows.find(
+    (row) => isStoredPayload(row.evidence) && Boolean(row.evidence.isFollowup)
+  );
+
+  const selectedRow = isFollowup
+    ? followupDraftRow
+    : (initialDraftRow ?? recentDraftRows[0]);
 
   let initialDraft: InitialDraftData | null = null;
-  if (latestDraftRow && isStoredPayload(latestDraftRow.evidence)) {
-    const payload = latestDraftRow.evidence;
+  if (selectedRow && isStoredPayload(selectedRow.evidence)) {
+    const payload = selectedRow.evidence;
     initialDraft = {
-      draftId: latestDraftRow.id,
-      subject: latestDraftRow.subject,
-      body: latestDraftRow.body,
+      draftId: selectedRow.id,
+      subject: selectedRow.subject,
+      body: selectedRow.body,
       tone: payload.tone,
       method: payload.method,
       durationMs: payload.durationMs,
@@ -136,9 +155,17 @@ export default async function DraftPage({ params }: DraftPageProps) {
       evidenceUsed: payload.evidenceUsed,
       flags: payload.flags,
       fallbackReason: payload.fallbackReason ?? null,
-      status: latestDraftRow.status,
+      status: selectedRow.status,
     };
   }
+
+  const effectiveEvidence =
+    isFollowup && initialDraftRow && isStoredPayload(initialDraftRow.evidence)
+      ? restrictEvidenceBundle(
+          evidenceContext,
+          initialDraftRow.evidence.evidenceUsed ?? []
+        )
+      : evidenceContext;
 
   const testRecipientConfigured = Boolean(
     process.env.TEST_RECIPIENT?.trim() || TEST_RECIPIENT
@@ -156,9 +183,14 @@ export default async function DraftPage({ params }: DraftPageProps) {
             <ArrowLeft className="h-4 w-4" />
             Back to {founderRow.name}&apos;s profile
           </Link>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            Draft email to {founderRow.name}
-          </h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-tight">
+              {isFollowup
+                ? `Draft follow-up to ${founderRow.name}`
+                : `Draft email to ${founderRow.name}`}
+            </h1>
+            {isFollowup && <Badge variant="secondary">Follow-up (~1 week)</Badge>}
+          </div>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             <span>
               {founderRow.role ? `${founderRow.role} at ` : ""}
@@ -180,11 +212,12 @@ export default async function DraftPage({ params }: DraftPageProps) {
         startupName={founderRow.startupName}
         initialUserName={user.name}
         initialDraft={initialDraft}
-        allEvidence={evidenceContext.items}
-        baseAllowedNames={evidenceContext.allowedNames}
-        noDirectOverlap={evidenceContext.noDirectOverlap}
+        allEvidence={effectiveEvidence.items}
+        baseAllowedNames={effectiveEvidence.allowedNames}
+        noDirectOverlap={effectiveEvidence.noDirectOverlap}
         testRecipientConfigured={testRecipientConfigured}
         localModelAvailable={localModelAvailable}
+        isFollowup={isFollowup}
       />
     </main>
   );

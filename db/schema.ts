@@ -89,6 +89,7 @@ export interface DraftStoredPayload {
   evidenceUsed: EvidenceRef[];
   flags: ClaimFlag[];
   fallbackReason?: string | null;
+  isFollowup?: boolean;
 }
 
 export interface EmailBreakdown {
