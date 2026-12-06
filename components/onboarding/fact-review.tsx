@@ -20,6 +20,8 @@ interface FactReviewProps {
   facts: ExtractedFact[];
   onFactsChange: (nextFacts: ExtractedFact[]) => void;
   onSaved?: (savedCount: number) => void;
+  extractionMethod?: "ollama" | "heuristic" | null;
+  extractionDurationMs?: number | null;
 }
 
 const GROUP_META: Record<
@@ -52,6 +54,8 @@ export function FactReview({
   facts,
   onFactsChange,
   onSaved,
+  extractionMethod = null,
+  extractionDurationMs = null,
 }: FactReviewProps) {
   const [editingIndex, setEditingIndex] = React.useState<number | null>(null);
   const [editingValue, setEditingValue] = React.useState("");
@@ -172,6 +176,16 @@ export function FactReview({
               Edit, remove, or add chips below. Hover any fact chip to inspect
               its verbatim source snippet.
             </CardDescription>
+            {extractionMethod && (
+              <p className="mt-1.5 text-xs text-muted-foreground">
+                {extractionMethod === "ollama"
+                  ? "Extracted with the AI model"
+                  : "Extracted with rules because the AI model was unavailable or slow"}
+                {typeof extractionDurationMs === "number" && extractionDurationMs > 0
+                  ? ` (${(extractionDurationMs / 1000).toFixed(1)}s)`
+                  : ""}
+              </p>
+            )}
           </div>
           <Button
             type="button"

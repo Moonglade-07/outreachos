@@ -66,6 +66,12 @@ export function OnboardingClient({
   const [isProcessing, setIsProcessing] = React.useState(false);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
   const [statusMessage, setStatusMessage] = React.useState<string | null>(null);
+  const [extractionMethod, setExtractionMethod] = React.useState<
+    "ollama" | "heuristic" | null
+  >(null);
+  const [extractionDurationMs, setExtractionDurationMs] = React.useState<
+    number | null
+  >(null);
   const [formValues, setFormValues] =
     React.useState<FormValues>(INITIAL_FORM_VALUES);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -114,7 +120,8 @@ export function OnboardingClient({
       const data = (await response.json()) as {
         facts?: ExtractedFact[];
         error?: string;
-        method?: string;
+        method?: "ollama" | "heuristic" | "empty";
+        durationMs?: number;
         totalPages?: number;
       };
 
@@ -127,6 +134,14 @@ export function OnboardingClient({
 
       const extracted = data.facts ?? [];
       setFacts(extracted);
+      setExtractionMethod(
+        data.method === "ollama" || data.method === "heuristic"
+          ? data.method
+          : null
+      );
+      setExtractionDurationMs(
+        typeof data.durationMs === "number" ? data.durationMs : null
+      );
 
       if (extracted.length === 0) {
         setStatusMessage(
@@ -191,6 +206,8 @@ export function OnboardingClient({
 
       const extracted = data.facts ?? [];
       setFacts(extracted);
+      setExtractionMethod(null);
+      setExtractionDurationMs(null);
       setStatusMessage(
         `Prepared ${extracted.length} facts from your profile answers.`
       );
@@ -226,6 +243,8 @@ export function OnboardingClient({
 
       const loaded = data.facts ?? [];
       setFacts(loaded);
+      setExtractionMethod(null);
+      setExtractionDurationMs(null);
       setStatusMessage(
         `Loaded demo IIT Bombay student profile with ${loaded.length} verified facts.`
       );
@@ -504,6 +523,8 @@ export function OnboardingClient({
         <FactReview
           facts={facts}
           onFactsChange={setFacts}
+          extractionMethod={extractionMethod}
+          extractionDurationMs={extractionDurationMs}
           onSaved={(count) =>
             setStatusMessage(
               `Profile updated with ${count} verified fact${count === 1 ? "" : "s"}.`

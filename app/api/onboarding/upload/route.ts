@@ -97,11 +97,12 @@ export async function POST(request: Request) {
     );
   }
 
-  const { facts, method } = await extractFactsWithMeta(extractedText);
+  const { facts, method, durationMs } = await extractFactsWithMeta(extractedText);
 
   return NextResponse.json({
     facts,
     method,
+    durationMs,
     totalPages,
   });
 }
