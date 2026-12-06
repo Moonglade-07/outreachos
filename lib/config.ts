@@ -15,6 +15,11 @@ export const PAGINATION = {
 export const OLLAMA_URL =
   process.env.OLLAMA_URL?.trim() || "http://127.0.0.1:11434";
 
+export const OLLAMA_MODEL =
+  process.env.OLLAMA_MODEL?.trim() || "qwen2.5:3b";
+
+export const OLLAMA_EXTRACT_TIMEOUT_MS = 90_000;
+
 export const VERIFIER_URL =
   process.env.VERIFIER_URL?.trim() || "http://127.0.0.1:8080";
 

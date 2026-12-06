@@ -1,0 +1,729 @@
+import { z } from "zod";
+import { db } from "../db/index.ts";
+import { FACT_TYPES, founders, startups, type FactType } from "../db/schema.ts";
+import {
+  OLLAMA_EXTRACT_TIMEOUT_MS,
+  OLLAMA_MODEL,
+  OLLAMA_URL,
+} from "./config.ts";
+import { fetchWithTimeout } from "./http.ts";
+
+export interface ExtractedFact {
+  type: FactType;
+  value: string;
+  source_snippet: string;
+}
+
+export interface DbVocabulary {
+  institutions: string[];
+  companies: string[];
+  skillsAndInterests: string[];
+}
+
+export interface ExtractFactsOptions {
+  ollamaUrl?: string;
+  model?: string;
+  timeoutMs?: number;
+  vocabulary?: DbVocabulary;
+  disableLlm?: boolean;
+}
+
+export interface ExtractFactsWithMetaResult {
+  facts: ExtractedFact[];
+  method: "ollama" | "heuristic" | "empty";
+}
+
+const rawFactSchema = z.object({
+  type: z.enum(FACT_TYPES),
+  value: z.string().trim().min(1).max(160),
+  source_snippet: z.string().trim().min(1).max(320),
+});
+
+const ollamaPayloadSchema = z.union([
+  z.object({ facts: z.array(rawFactSchema) }),
+  z.array(rawFactSchema),
+]);
+
+interface CanonicalInstitutionRule {
+  canonical: string;
+  pattern: RegExp;
+}
+
+const CANONICAL_INSTITUTIONS: CanonicalInstitutionRule[] = [
+  {
+    canonical: "IIT Bombay",
+    pattern:
+      /(?:\b(?:indian\s+institute\s+of\s+technology(?:\s*\(iit\))?[\s,.-]*bombay)\b|\biit[\s,.-]*bombay(?:\s*\(\s*iitb\s*\))?|\biitb\b)/gi,
+  },
+  {
+    canonical: "IIT Delhi",
+    pattern:
+      /(?:\b(?:indian\s+institute\s+of\s+technology(?:\s*\(iit\))?[\s,.-]*delhi)\b|\biit[\s,.-]*delhi(?:\s*\(\s*iitd\s*\))?|\biitd\b)/gi,
+  },
+  {
+    canonical: "IIT Madras",
+    pattern:
+      /(?:\b(?:indian\s+institute\s+of\s+technology(?:\s*\(iit\))?[\s,.-]*madras)\b|\biit[\s,.-]*madras(?:\s*\(\s*iitm\s*\))?|\biitm\b)/gi,
+  },
+  {
+    canonical: "IIT Kanpur",
+    pattern:
+      /(?:\b(?:indian\s+institute\s+of\s+technology(?:\s*\(iit\))?[\s,.-]*kanpur)\b|\biit[\s,.-]*kanpur(?:\s*\(\s*iitk\s*\))?|\biitk\b)/gi,
+  },
+  {
+    canonical: "IIT Kharagpur",
+    pattern:
+      /(?:\b(?:indian\s+institute\s+of\s+technology(?:\s*\(iit\))?[\s,.-]*kharagpur)\b|\biit[\s,.-]*kharagpur(?:\s*\(\s*iitkgp\s*\))?|\biitkgp\b)/gi,
+  },
+  {
+    canonical: "IIT Roorkee",
+    pattern:
+      /(?:\b(?:indian\s+institute\s+of\s+technology(?:\s*\(iit\))?[\s,.-]*roorkee)\b|\biit[\s,.-]*roorkee(?:\s*\(\s*iitr\s*\))?|\biitr\b)/gi,
+  },
+  {
+    canonical: "IIT Guwahati",
+    pattern:
+      /(?:\b(?:indian\s+institute\s+of\s+technology(?:\s*\(iit\))?[\s,.-]*guwahati)\b|\biit[\s,.-]*guwahati(?:\s*\(\s*iitg\s*\))?|\biitg\b)/gi,
+  },
+  {
+    canonical: "IIT Hyderabad",
+    pattern:
+      /(?:\b(?:indian\s+institute\s+of\s+technology(?:\s*\(iit\))?[\s,.-]*hyderabad)\b|\biit[\s,.-]*hyderabad(?:\s*\(\s*iith\s*\))?|\biith\b)/gi,
+  },
+  {
+    canonical: "IIT BHU",
+    pattern:
+      /(?:\b(?:indian\s+institute\s+of\s+technology(?:\s*\(bhu\))?[\s,.-]*(?:varanasi|bhu))\b|\biit[\s,.-]*\(?bhu\)?(?:\s+varanasi)?)/gi,
+  },
+  {
+    canonical: "BITS Pilani",
+    pattern:
+      /(?:\bbirla\s+institute\s+of\s+technology\s*(?:&|and)\s*science[\s,.-]*pilani\b|\bbits[\s,.-]*pilani\b)/gi,
+  },
+  {
+    canonical: "NIT Trichy",
+    pattern:
+      /(?:\bnational\s+institute\s+of\s+technology[\s,.-]*(?:tiruchirappalli|trichy)\b|\bnit[\s,.-]*(?:trichy|tiruchirappalli)(?:\s*\(\s*nitt\s*\))?|\bnitt\b)/gi,
+  },
+  {
+    canonical: "NIT Surathkal",
+    pattern:
+      /(?:\bnational\s+institute\s+of\s+technology[\s,.-]*(?:karnataka|surathkal)\b|\bnitk?[\s,.-]*surathkal\b|\bnitk\b)/gi,
+  },
+  {
+    canonical: "NIT Warangal",
+    pattern:
+      /(?:\bnational\s+institute\s+of\s+technology[\s,.-]*warangal\b|\bnit[\s,.-]*warangal\b|\bnitw\b)/gi,
+  },
+  {
+    canonical: "IIIT Hyderabad",
+    pattern:
+      /(?:\binternational\s+institute\s+of\s+information\s+technology[\s,.-]*hyderabad\b|\biiit[\s,.-]*hyderabad\b|\biiith\b)/gi,
+  },
+  {
+    canonical: "IIIT Bangalore",
+    pattern:
+      /(?:\binternational\s+institute\s+of\s+information\s+technology[\s,.-]*bangalore\b|\biiit[\s,.-]*bangalore\b|\biiitb\b)/gi,
+  },
+  {
+    canonical: "Delhi Technological University",
+    pattern: /\b(?:delhi\s+technological\s+university|dtu)\b/gi,
+  },
+  {
+    canonical: "NSUT",
+    pattern:
+      /\b(?:netaji\s+subhas\s+university\s+of\s+technology|nsut|nsit)\b/gi,
+  },
+  {
+    canonical: "VIT Vellore",
+    pattern: /\b(?:vellore\s+institute\s+of\s+technology|vit\s+vellore)\b/gi,
+  },
+  {
+    canonical: "Manipal Institute of Technology",
+    pattern: /\b(?:manipal\s+institute\s+of\s+technology|mit\s+manipal)\b/gi,
+  },
+  {
+    canonical: "Jadavpur University",
+    pattern: /\bjadavpur\s+university\b/gi,
+  },
+  {
+    canonical: "Anna University",
+    pattern: /\banna\s+university\b/gi,
+  },
+  {
+    canonical: "Ashoka University",
+    pattern: /\bashoka\s+university\b/gi,
+  },
+  {
+    canonical: "Plaksha University",
+    pattern: /\bplaksha\s+university\b/gi,
+  },
+  {
+    canonical: "IIM Ahmedabad",
+    pattern: /\b(?:indian\s+institute\s+of\s+management[\s,.-]*ahmedabad|iim[\s,.-]*ahmedabad|iima)\b/gi,
+  },
+  {
+    canonical: "IIM Bangalore",
+    pattern: /\b(?:indian\s+institute\s+of\s+management[\s,.-]*bangalore|iim[\s,.-]*bangalore|iimb)\b/gi,
+  },
+  {
+    canonical: "IIM Calcutta",
+    pattern: /\b(?:indian\s+institute\s+of\s+management[\s,.-]*calcutta|iim[\s,.-]*calcutta|iimc)\b/gi,
+  },
+];
+
+const BUILTIN_TECH_SKILLS = [
+  "Python",
+  "TypeScript",
+  "JavaScript",
+  "Next.js",
+  "React",
+  "Node.js",
+  "FastAPI",
+  "Django",
+  "Flask",
+  "SQLite",
+  "PostgreSQL",
+  "MongoDB",
+  "Redis",
+  "Docker",
+  "Kubernetes",
+  "PyTorch",
+  "TensorFlow",
+  "Rust",
+  "Go",
+  "Java",
+  "C++",
+  "Tailwind CSS",
+  "GraphQL",
+  "REST APIs",
+  "WebSockets",
+  "LangChain",
+  "RAG",
+  "LLMs",
+];
+
+type CvSection =
+  | "none"
+  | "education"
+  | "experience"
+  | "skills"
+  | "projects"
+  | "interests";
+
+const SECTION_HEADINGS: Array<{ section: Exclude<CvSection, "none">; pattern: RegExp }> = [
+  {
+    section: "education",
+    pattern:
+      /^(?:#+\s*)?(?:education|academic\s+background|academics|qualifications)\s*:?$/i,
+  },
+  {
+    section: "experience",
+    pattern:
+      /^(?:#+\s*)?(?:experience|work\s+experience|internships?|employment|career\s+history|work\s+history)\s*:?$/i,
+  },
+  {
+    section: "skills",
+    pattern:
+      /^(?:#+\s*)?(?:skills?|technical\s+skills?|core\s+competencies|tech\s+stack|technologies|tools\s*(?:&|and)\s*frameworks)\s*:?$/i,
+  },
+  {
+    section: "projects",
+    pattern:
+      /^(?:#+\s*)?(?:projects?|selected\s+projects?|personal\s+projects?|key\s+projects?|academic\s+projects?|open\s+source)\s*:?$/i,
+  },
+  {
+    section: "interests",
+    pattern:
+      /^(?:#+\s*)?(?:interests?|research\s+interests?|areas?\s+of\s+interest|domain\s+interests?|looking\s+for)\s*:?$/i,
+  },
+];
+
+const INLINE_SECTION_PREFIXES: Array<{ section: Exclude<CvSection, "none">; pattern: RegExp }> = [
+  { section: "education", pattern: /^(?:education|college|university)\s*:\s*(.+)$/i },
+  { section: "experience", pattern: /^(?:experience|internships?|past\s+companies)\s*:\s*(.+)$/i },
+  { section: "skills", pattern: /^(?:skills?|technical\s+skills?|tech\s+stack)\s*:\s*(.+)$/i },
+  { section: "projects", pattern: /^(?:projects?|proud\s+project)\s*:\s*(.+)$/i },
+  { section: "interests", pattern: /^(?:interests?|looking\s+for|why\s+startups)\s*:\s*(.+)$/i },
+];
+
+const ROLE_OR_DATE_HINT =
+  /\b(?:intern(?:ship)?|engineer|developer|analyst|researcher|associate|fellow|lead|architect|consultant|sde|20\d{2}|present)\b/i;
+
+function collapseWhitespace(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripLeadingDecorations(value: string): string {
+  return value.replace(/^[\s•·◦▪▸*-]+/, "").trim();
+}
+
+export function canonicalizeInstitution(value: string): string {
+  let result = collapseWhitespace(value);
+  for (const rule of CANONICAL_INSTITUTIONS) {
+    rule.pattern.lastIndex = 0;
+    result = result.replace(rule.pattern, rule.canonical);
+  }
+  return collapseWhitespace(result);
+}
+
+export function normalizeFactValue(type: FactType, rawValue: string): string {
+  let cleaned = stripLeadingDecorations(collapseWhitespace(rawValue));
+  cleaned = cleaned.replace(/[,;:\s]+$/, "").trim();
+  if (type === "education") {
+    cleaned = canonicalizeInstitution(cleaned);
+  }
+  return cleaned;
+}
+
+export function deduplicateFacts(facts: ExtractedFact[]): ExtractedFact[] {
+  const seen = new Set<string>();
+  const result: ExtractedFact[] = [];
+
+  for (const fact of facts) {
+    const value = normalizeFactValue(fact.type, fact.value);
+    const snippet = fact.source_snippet.trim();
+    if (!value || !snippet) continue;
+    const key = `${fact.type}:${value.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
+      type: fact.type,
+      value,
+      source_snippet: snippet,
+    });
+  }
+
+  return result;
+}
+
+export function filterVerifiedFacts(
+  candidates: ExtractedFact[],
+  sourceText: string
+): ExtractedFact[] {
+  const verified: ExtractedFact[] = [];
+  for (const fact of candidates) {
+    const snippet = fact.source_snippet.trim();
+    if (!snippet || !sourceText.includes(snippet)) {
+      continue;
+    }
+    const normalizedValue = normalizeFactValue(fact.type, fact.value);
+    if (!normalizedValue) continue;
+    verified.push({
+      type: fact.type,
+      value: normalizedValue,
+      source_snippet: snippet,
+    });
+  }
+  return deduplicateFacts(verified);
+}
+
+export function loadDbVocabulary(): DbVocabulary {
+  const founderRows = db
+    .select({
+      education: founders.education,
+      pastCompanies: founders.pastCompanies,
+      skills: founders.skills,
+      interests: founders.interests,
+    })
+    .from(founders)
+    .all();
+
+  const startupRows = db
+    .select({
+      name: startups.name,
+      sector: startups.sector,
+    })
+    .from(startups)
+    .all();
+
+  const institutions = new Set<string>();
+  const companies = new Set<string>();
+  const skillsAndInterests = new Set<string>();
+
+  for (const row of founderRows) {
+    if (row.education) {
+      for (const rule of CANONICAL_INSTITUTIONS) {
+        rule.pattern.lastIndex = 0;
+        if (rule.pattern.test(row.education)) {
+          institutions.add(rule.canonical);
+        }
+      }
+    }
+    for (const company of row.pastCompanies ?? []) {
+      const cleaned = collapseWhitespace(company);
+      if (cleaned.length >= 2) companies.add(cleaned);
+    }
+    for (const skill of row.skills ?? []) {
+      const cleaned = collapseWhitespace(skill);
+      if (cleaned.length >= 2) skillsAndInterests.add(cleaned);
+    }
+    for (const interest of row.interests ?? []) {
+      const cleaned = collapseWhitespace(interest);
+      if (cleaned.length >= 2) skillsAndInterests.add(cleaned);
+    }
+  }
+
+  for (const row of startupRows) {
+    const name = collapseWhitespace(row.name);
+    if (name.length >= 2) companies.add(name);
+    if (row.sector) {
+      for (const part of row.sector.split("/")) {
+        const cleaned = collapseWhitespace(part);
+        if (cleaned.length >= 2 && cleaned.toLowerCase() !== "ai") {
+          skillsAndInterests.add(cleaned);
+        }
+      }
+    }
+  }
+
+  return {
+    institutions: Array.from(institutions),
+    companies: Array.from(companies),
+    skillsAndInterests: Array.from(skillsAndInterests),
+  };
+}
+
+function buildExtractionPrompt(text: string): string {
+  const clipped = text.slice(0, 12_000);
+  return [
+    "Extract ONLY factual background items that explicitly appear in the student CV/profile text below.",
+    "Do NOT invent, infer, or paraphrase anything outside the text.",
+    'Return valid JSON matching this exact schema: {"facts":[{"type":"education"|"company"|"skill"|"interest"|"project","value":"string","source_snippet":"exact verbatim substring from the text"}]}',
+    "Rules:",
+    '- "type" must be one of: education, company, skill, interest, project.',
+    '- "value" must be concise (e.g., "IIT Bombay", "Flipkart", "Python", "Voice AI").',
+    '- "source_snippet" MUST be an exact, verbatim substring copied character-for-character from the input text.',
+    "- Skip dates, GPAs, addresses, phone numbers, and generic filler.",
+    "",
+    "TEXT:",
+    clipped,
+  ].join("\n");
+}
+
+async function extractFactsWithOllama(
+  text: string,
+  options: Required<Pick<ExtractFactsOptions, "ollamaUrl" | "model" | "timeoutMs">>
+): Promise<ExtractedFact[] | null> {
+  try {
+    const endpoint = `${options.ollamaUrl.replace(/\/+$/, "")}/api/generate`;
+    const response = await fetchWithTimeout(
+      endpoint,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: options.model,
+          prompt: buildExtractionPrompt(text),
+          format: "json",
+          stream: false,
+          options: { temperature: 0 },
+        }),
+      },
+      options.timeoutMs
+    );
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const body = (await response.json()) as { response?: unknown };
+    if (typeof body.response !== "string" || !body.response.trim()) {
+      return null;
+    }
+
+    const parsedJson: unknown = JSON.parse(body.response);
+    const parsed = ollamaPayloadSchema.safeParse(parsedJson);
+    if (!parsed.success) {
+      return null;
+    }
+
+    const rawFacts = Array.isArray(parsed.data)
+      ? parsed.data
+      : parsed.data.facts;
+    const verified = filterVerifiedFacts(rawFacts, text);
+    return verified.length > 0 ? verified : null;
+  } catch {
+    return null;
+  }
+}
+
+function matchWordKeyword(line: string, keyword: string): boolean {
+  const escaped = escapeRegExp(keyword);
+  const regex = new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`, "i");
+  return regex.test(line);
+}
+
+function splitSkillTokens(rawLine: string): string[] {
+  const withoutPrefix = rawLine
+    .replace(
+      /^(?:[-•·◦▪*]+\s*)?(?:technical\s+skills?|skills?|languages?|frameworks?(?:\s*(?:&|and)\s*tools?)?|tools?|databases?|libraries|interests?|areas?\s+of\s+interest|tech\s+stack)\s*:\s*/i,
+      ""
+    )
+    .trim();
+
+  return withoutPrefix
+    .split(/[,|;•·◦▪]+/)
+    .map((part) => stripLeadingDecorations(collapseWhitespace(part)))
+    .filter((token) => {
+      if (token.length < 2 || token.length > 48) return false;
+      const words = token.split(" ");
+      return words.length <= 5;
+    });
+}
+
+const DATE_SPAN_ONLY =
+  /^(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+)?20\d{2}(?:\s*[-–—]\s*(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s*)?(?:20\d{2}|present|current))?$/i;
+
+function parseExperienceCompany(line: string): string | null {
+  if (
+    /^[•·◦▪*-]\s*(?:built|developed|implemented|created|designed|worked|led|reduced|improved|optimized|integrated|migrated|wrote)\b/i.test(
+      line
+    )
+  ) {
+    return null;
+  }
+
+  const cleaned = stripLeadingDecorations(collapseWhitespace(line));
+  if (!cleaned || !ROLE_OR_DATE_HINT.test(cleaned)) {
+    return null;
+  }
+
+  const atMatch = cleaned.match(
+    /\b(?:at|@)\s+([A-Z][A-Za-z0-9.&' -]{1,40}?)(?:\s*(?:[|,(\-–—]|$))/
+  );
+  if (atMatch?.[1]) {
+    return atMatch[1].trim();
+  }
+
+  const parts = cleaned
+    .split(/\s*[|,—–]\s*/)
+    .map((p) => p.replace(/\s*\([^)]*\)\s*$/, "").trim())
+    .filter((p) => p.length >= 2 && !DATE_SPAN_ONLY.test(p));
+
+  if (parts.length >= 2) {
+    const candidate = parts.find(
+      (part) => !ROLE_OR_DATE_HINT.test(part) && part.length <= 40
+    );
+    if (candidate) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
+function detectSectionHeading(line: string): CvSection | null {
+  if (line.length > 60) return null;
+  for (const heading of SECTION_HEADINGS) {
+    if (heading.pattern.test(line)) {
+      return heading.section;
+    }
+  }
+  return null;
+}
+
+function detectInlineSection(line: string): { section: Exclude<CvSection, "none">; rest: string } | null {
+  for (const inline of INLINE_SECTION_PREFIXES) {
+    const match = line.match(inline.pattern);
+    if (match?.[1]) {
+      return { section: inline.section, rest: match[1].trim() };
+    }
+  }
+  return null;
+}
+
+export function extractFactsHeuristic(
+  text: string,
+  vocabulary: DbVocabulary
+): ExtractedFact[] {
+  if (!text.trim()) return [];
+
+  const collected: ExtractedFact[] = [];
+  const rawLines = text.split(/\r?\n/);
+  let currentSection: CvSection = "none";
+
+  for (const rawLine of rawLines) {
+    const line = rawLine.trim();
+    if (!line || /^[-_=*]{3,}$/.test(line)) continue;
+
+    const headingSection = detectSectionHeading(line);
+    if (headingSection) {
+      currentSection = headingSection;
+      continue;
+    }
+
+    const inline = detectInlineSection(line);
+    const activeSection = inline ? inline.section : currentSection;
+    const content = inline ? inline.rest : line;
+
+    // 1. Canonical and DB institution matching across lines
+    let matchedInstitutionOnLine = false;
+    for (const rule of CANONICAL_INSTITUTIONS) {
+      rule.pattern.lastIndex = 0;
+      if (rule.pattern.test(content)) {
+        collected.push({
+          type: "education",
+          value: rule.canonical,
+          source_snippet: line,
+        });
+        matchedInstitutionOnLine = true;
+      }
+    }
+    for (const inst of vocabulary.institutions) {
+      if (matchWordKeyword(content, inst)) {
+        collected.push({
+          type: "education",
+          value: inst,
+          source_snippet: line,
+        });
+        matchedInstitutionOnLine = true;
+      }
+    }
+    if (activeSection === "education" && !matchedInstitutionOnLine) {
+      const eduClean = stripLeadingDecorations(content)
+        .replace(/\|?\s*(?:cgpa|gpa|grade)\s*:?\s*[\d./]+.*$/i, "")
+        .replace(/\b(?:20\d{2}\s*[-–]\s*(?:20\d{2}|present)|class\s+of\s+20\d{2})\b/gi, "")
+        .trim()
+        .replace(/[,|—–-]+$/, "")
+        .trim();
+      if (eduClean.length >= 3 && eduClean.length <= 80 && !/^(?:b\.?tech|b\.?e|m\.?tech|bsc)$/i.test(eduClean)) {
+        collected.push({
+          type: "education",
+          value: eduClean,
+          source_snippet: line,
+        });
+      }
+    }
+
+    // 2. DB company matching & experience company parsing
+    if (activeSection === "experience" || activeSection === "none") {
+      for (const company of vocabulary.companies) {
+        if (matchWordKeyword(content, company)) {
+          collected.push({
+            type: "company",
+            value: company,
+            source_snippet: line,
+          });
+        }
+      }
+    }
+    if (activeSection === "experience") {
+      const inferredCompany = parseExperienceCompany(content);
+      if (inferredCompany) {
+        collected.push({
+          type: "company",
+          value: inferredCompany,
+          source_snippet: line,
+        });
+      }
+    }
+
+    // 3. Skills extraction (section tokens + known tech & DB skill keywords)
+    if (activeSection === "skills") {
+      for (const token of splitSkillTokens(content)) {
+        collected.push({
+          type: "skill",
+          value: token,
+          source_snippet: line,
+        });
+      }
+    } else {
+      for (const tech of BUILTIN_TECH_SKILLS) {
+        if (matchWordKeyword(content, tech)) {
+          collected.push({
+            type: "skill",
+            value: tech,
+            source_snippet: line,
+          });
+        }
+      }
+    }
+
+    // 4. DB skills & interests matching (e.g. voice AI, fintech, product)
+    for (const term of vocabulary.skillsAndInterests) {
+      if (matchWordKeyword(content, term)) {
+        const factType: FactType =
+          activeSection === "interests" ? "interest" : "skill";
+        collected.push({
+          type: factType,
+          value: term,
+          source_snippet: line,
+        });
+      }
+    }
+
+    // 5. Projects extraction
+    if (activeSection === "projects") {
+      const stripped = stripLeadingDecorations(content);
+      const isBulletDescription =
+        /^[•·◦▪*-]/.test(line) &&
+        /^(?:built|developed|implemented|created|designed|reduced|improved|trained|deployed|integrated|achieved|used)\b/i.test(
+          stripped
+        );
+      if (!isBulletDescription) {
+        const projectTitle = stripped
+          .split(/\s*[—–|]\s*/)[0]
+          ?.replace(/\s*\([^)]*github[^)]*\)/i, "")
+          .trim();
+        if (projectTitle && projectTitle.length >= 3 && projectTitle.length <= 90) {
+          collected.push({
+            type: "project",
+            value: projectTitle,
+            source_snippet: line,
+          });
+        }
+      }
+    }
+
+    // 6. Interests extraction
+    if (activeSection === "interests") {
+      for (const token of splitSkillTokens(content)) {
+        collected.push({
+          type: "interest",
+          value: token,
+          source_snippet: line,
+        });
+      }
+    }
+  }
+
+  return filterVerifiedFacts(collected, text);
+}
+
+export async function extractFactsWithMeta(
+  text: string,
+  options: ExtractFactsOptions = {}
+): Promise<ExtractFactsWithMetaResult> {
+  if (!text || !text.trim()) {
+    return { facts: [], method: "empty" };
+  }
+
+  if (!options.disableLlm) {
+    const llmFacts = await extractFactsWithOllama(text, {
+      ollamaUrl: options.ollamaUrl ?? OLLAMA_URL,
+      model: options.model ?? OLLAMA_MODEL,
+      timeoutMs: options.timeoutMs ?? OLLAMA_EXTRACT_TIMEOUT_MS,
+    });
+
+    if (llmFacts && llmFacts.length > 0) {
+      return { facts: llmFacts, method: "ollama" };
+    }
+  }
+
+  const vocabulary = options.vocabulary ?? loadDbVocabulary();
+  const heuristicFacts = extractFactsHeuristic(text, vocabulary);
+  return { facts: heuristicFacts, method: "heuristic" };
+}
+
+export async function extractFacts(
+  text: string,
+  options: ExtractFactsOptions = {}
+): Promise<ExtractedFact[]> {
+  const result = await extractFactsWithMeta(text, options);
+  return result.facts;
+}
