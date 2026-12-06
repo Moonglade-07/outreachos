@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { count } from "drizzle-orm";
 import {
   CheckCircle2,
@@ -135,9 +136,14 @@ export default function HomePage() {
             self-test SMTP delivery powered by local open-source tooling.
           </p>
         </div>
-        <Button variant="outline" size="sm" asChild>
-          <a href="#workflow">View 5-Step Flow</a>
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" asChild>
+            <Link href="/onboarding">Start Onboarding</Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <a href="#workflow">View 5-Step Flow</a>
+          </Button>
+        </div>
       </header>
 
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
