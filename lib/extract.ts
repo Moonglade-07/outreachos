@@ -592,6 +592,21 @@ export function deduplicateFacts(facts: ExtractedFact[]): ExtractedFact[] {
   return result;
 }
 
+export function isFragmentValue(type: FactType, value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (trimmed.length > 120) return true;
+  if (/^[a-z].*\.$/.test(trimmed)) return true;
+
+  const isAllowlistedSkill =
+    type === "skill" && TECH_TERM_MAP.has(trimmed.toLowerCase());
+  if (trimmed.length < 3 && !isAllowlistedSkill) {
+    return true;
+  }
+
+  return false;
+}
+
 export function filterVerifiedFacts(
   candidates: ExtractedFact[],
   sourceText: string,
@@ -608,7 +623,13 @@ export function filterVerifiedFacts(
       continue;
     }
     const normalizedValue = normalizeFactValue(fact.type, fact.value);
-    if (!normalizedValue || isSectionHeader(normalizedValue)) continue;
+    if (
+      !normalizedValue ||
+      isSectionHeader(normalizedValue) ||
+      isFragmentValue(fact.type, normalizedValue)
+    ) {
+      continue;
+    }
     verified.push({
       type: fact.type,
       value: normalizedValue,
@@ -810,8 +831,9 @@ function splitSkillListLine(rawLine: string): string[] {
 
 function extractSkillsFromParentheses(line: string): string[] {
   const results: string[] = [];
-  const matches = line.matchAll(/\(([^()]{2,140})\)/g);
-  for (const match of matches) {
+  const parenRegex = /\(([^()]{2,140})\)/g;
+  let match: RegExpExecArray | null;
+  while ((match = parenRegex.exec(line)) !== null) {
     const inner = match[1];
     if (DATE_SPAN_ONLY.test(inner.trim())) continue;
     for (const part of inner.split(/[,|/;]+/)) {
@@ -1017,6 +1039,123 @@ function detectInlineSection(line: string): { section: Exclude<CvSection, "none"
   return null;
 }
 
+const DEGREE_LINE_REGEX =
+  /\b(?:B\.?\s*Tech|B\.?\s*E\.?|B\.?\s*Sc\.?|B\.?\s*A\.?|B\.?\s*Com\.?|B\.?\s*Des\.?|M\.?\s*Tech|M\.?\s*E\.?|M\.?\s*S\.?|M\.?\s*Sc\.?|M\.?\s*B\.?\s*A\.?|Ph\.?\s*D\.?|Bachelor(?:\s+of\s+[A-Za-z &]+)?|Master(?:\s+of\s+[A-Za-z &]+)?|Dual\s+Degree|Integrated\s+M\.?\s*Sc\.?)(?:\s*\([^)]+\))?(?:\s+(?:in|of)\s+[A-Za-z &-]+|\s+[A-Z][A-Za-z &-]+)?/i;
+
+const INSTITUTION_KEYWORD_REGEX =
+  /\b(?:university|institute|college|school|academy|iit|nit|iiit|bits|iim|dtu|nsut|nsit)\b/i;
+
+function cleanEducationNoise(raw: string): string {
+  return stripLeadingDecorations(raw)
+    .replace(/\|?\s*(?:cgpa|sgpa|gpa|grade|percentage|marks)\s*:?\s*[\d./%]+.*$/i, "")
+    .replace(/\b(?:class\s+of\s+20\d{2}|expected\s+20\d{2})\b/gi, "")
+    .replace(DATE_SPAN_OR_MONTH_TAIL, "")
+    .replace(/[,|;—–-]+$/, "")
+    .trim();
+}
+
+function parseEducationLine(
+  content: string,
+  sourceLine: string,
+  vocabulary: DbVocabulary
+): { education: ExtractedFact[]; coursework: ExtractedFact[] } {
+  const courseworkMatch = content.match(
+    /^(?:[-•·◦▪*]+\s*)?(?:relevant\s+)?coursework\s*:\s*(.+)$/i
+  );
+  if (courseworkMatch?.[1]) {
+    const coursework: ExtractedFact[] = [];
+    for (const part of courseworkMatch[1].split(/[,|;•·◦▪]+/)) {
+      const course = stripLeadingDecorations(collapseWhitespace(part))
+        .replace(/[.]+$/, "")
+        .trim();
+      if (
+        course.length >= 3 &&
+        course.length <= 60 &&
+        !isSectionHeader(course) &&
+        !SKILL_STOPWORDS.has(course.toLowerCase())
+      ) {
+        coursework.push({
+          type: "skill",
+          value: canonicalizeSkill(course),
+          source_snippet: sourceLine,
+        });
+      }
+    }
+    return { education: [], coursework };
+  }
+
+  const education: ExtractedFact[] = [];
+  let remaining = cleanEducationNoise(content);
+
+  // Skip score-only or bullet-achievement lines inside Education
+  if (
+    /^(?:cgpa|sgpa|gpa|percentage|class\s+x|class\s+xii|10th|12th|cbse|icse)\b/i.test(
+      remaining
+    ) ||
+    BULLET_VERB_LINE.test(sourceLine)
+  ) {
+    return { education: [], coursework: [] };
+  }
+
+  for (const rule of CANONICAL_INSTITUTIONS) {
+    rule.pattern.lastIndex = 0;
+    if (rule.pattern.test(remaining)) {
+      education.push({
+        type: "education",
+        value: rule.canonical,
+        source_snippet: sourceLine,
+      });
+      rule.pattern.lastIndex = 0;
+      remaining = remaining.replace(rule.pattern, " ").trim();
+    }
+  }
+
+  for (const inst of vocabulary.institutions) {
+    const instRegex = new RegExp(
+      `(?<![A-Za-z0-9])${escapeRegExp(inst)}(?![A-Za-z0-9])`,
+      "i"
+    );
+    if (instRegex.test(remaining)) {
+      education.push({
+        type: "education",
+        value: inst,
+        source_snippet: sourceLine,
+      });
+      remaining = remaining.replace(instRegex, " ").trim();
+    }
+  }
+
+  remaining = cleanEducationNoise(remaining);
+
+  const degreeMatch = remaining.match(DEGREE_LINE_REGEX);
+  if (degreeMatch?.[0]) {
+    const degreeValue = cleanEducationNoise(degreeMatch[0]);
+    if (degreeValue.length >= 3) {
+      education.push({
+        type: "education",
+        value: degreeValue,
+        source_snippet: sourceLine,
+      });
+    }
+    remaining = cleanEducationNoise(remaining.replace(degreeMatch[0], " "));
+  }
+
+  if (
+    education.length === 0 &&
+    remaining.length >= 3 &&
+    remaining.length <= 100 &&
+    INSTITUTION_KEYWORD_REGEX.test(remaining)
+  ) {
+    education.push({
+      type: "education",
+      value: remaining,
+      source_snippet: sourceLine,
+    });
+  }
+
+  return { education, coursework: [] };
+}
+
 export function extractFactsHeuristic(
   text: string,
   vocabulary: DbVocabulary
@@ -1027,8 +1166,10 @@ export function extractFactsHeuristic(
   if (!preprocessed) return [];
 
   const collected: ExtractedFact[] = [];
+  const deferredCoursework: ExtractedFact[] = [];
   const rawLines = preprocessed.split("\n");
   let currentSection: CvSection = "none";
+  let inRelevantCoursework = false;
 
   for (const rawLine of rawLines) {
     const line = rawLine.trim();
@@ -1037,6 +1178,15 @@ export function extractFactsHeuristic(
     const headingSection = detectSectionHeading(line);
     if (headingSection) {
       currentSection = headingSection;
+      inRelevantCoursework = false;
+      continue;
+    }
+
+    if (
+      currentSection === "education" &&
+      /^(?:[-•·◦▪*]+\s*)?relevant\s+coursework\s*:?$/i.test(line)
+    ) {
+      inRelevantCoursework = true;
       continue;
     }
 
@@ -1052,44 +1202,24 @@ export function extractFactsHeuristic(
       continue;
     }
 
-    // 1. Canonical and DB institution matching across lines
-    let matchedInstitutionOnLine = false;
-    for (const rule of CANONICAL_INSTITUTIONS) {
-      rule.pattern.lastIndex = 0;
-      if (rule.pattern.test(content)) {
-        collected.push({
-          type: "education",
-          value: rule.canonical,
-          source_snippet: line,
-        });
-        matchedInstitutionOnLine = true;
+    // 1. Education & Relevant Coursework strictly from Education section
+    if (activeSection === "education") {
+      if (inRelevantCoursework) {
+        const { coursework } = parseEducationLine(
+          `Relevant Coursework: ${content}`,
+          line,
+          vocabulary
+        );
+        deferredCoursework.push(...coursework);
+        continue;
       }
-    }
-    for (const inst of vocabulary.institutions) {
-      const instEscaped = escapeRegExp(inst);
-      if (new RegExp(`(?<![A-Za-z0-9])${instEscaped}(?![A-Za-z0-9])`, "i").test(content)) {
-        collected.push({
-          type: "education",
-          value: inst,
-          source_snippet: line,
-        });
-        matchedInstitutionOnLine = true;
-      }
-    }
-    if (activeSection === "education" && !matchedInstitutionOnLine) {
-      const eduClean = stripLeadingDecorations(content)
-        .replace(/\|?\s*(?:cgpa|gpa|grade)\s*:?\s*[\d./]+.*$/i, "")
-        .replace(/\b(?:20\d{2}\s*[-–]\s*(?:20\d{2}|present)|class\s+of\s+20\d{2})\b/gi, "")
-        .trim()
-        .replace(/[,|—–-]+$/, "")
-        .trim();
-      if (eduClean.length >= 3 && eduClean.length <= 80 && !/^(?:b\.?tech|b\.?e|m\.?tech|bsc)$/i.test(eduClean)) {
-        collected.push({
-          type: "education",
-          value: eduClean,
-          source_snippet: line,
-        });
-      }
+      const { education, coursework } = parseEducationLine(
+        content,
+        line,
+        vocabulary
+      );
+      collected.push(...education);
+      deferredCoursework.push(...coursework);
     }
 
     // 2. Company extraction strictly from Experience section entry headers
@@ -1170,6 +1300,7 @@ export function extractFactsHeuristic(
     }
   }
 
+  collected.push(...deferredCoursework);
   return filterVerifiedFacts(collected, text, preprocessed);
 }
 
