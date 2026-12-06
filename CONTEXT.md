@@ -35,3 +35,11 @@ Inspired by [mpped.com](https://mpped.com) (built for investment banking recruit
 - **Streaming AI output**: LLM draft generation and extraction responses should stream progressively rather than blocking on full-completion buffering.
 - **Server Components by default**: Keep App Router pages and layouts as React Server Components by default; opt into `'use client'` only for interactive leaf components.
 - **Background jobs for long work**: Long-running tasks (CV parsing/fact extraction, batch warm-path scoring, batch email verification) must enqueue into the `jobs` table and run asynchronously rather than blocking HTTP request handlers.
+
+## COMMIT RULES
+
+- **Small, atomic commits**: Make one logical change per commit. Never bundle unrelated changes together.
+- **Conventional Commit messages**: Prefix every commit with a standard type (`feat:`, `fix:`, `chore:`, `docs:`, `test:`, `refactor:`) and optional scope (e.g., `feat(data):`, `feat(db):`, `docs(data):`).
+- **Commit after every logical unit**: Commit after completing each cohesive file group or feature unit.
+- **Push cadence**: Push to `origin main` after every 2–3 commits.
+- **Configured git identity**: Use the repository's configured `user.name` and `user.email`; do not override git identity on commit.
