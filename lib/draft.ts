@@ -367,88 +367,129 @@ async function callOllamaGenerate(options: {
   const endpoint = `${options.ollamaUrl.replace(/\/+$/, "")}/api/generate`;
   const useStream = Boolean(options.onToken);
 
-  const response = await fetchWithTimeout(
-    endpoint,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: options.signal,
-      body: JSON.stringify({
-        model: options.model,
-        prompt: options.prompt,
-        format: "json",
-        stream: useStream,
-        options: {
-          temperature: 0.2,
-          num_ctx: 2048,
-        },
-      }),
-    },
-    options.timeoutMs
-  );
-
-  if (!response.ok) {
-    return { reachable: false, rawText: "" };
+  const callController = new AbortController();
+  const onExternalAbort = () => callController.abort(options.signal?.reason);
+  if (options.signal) {
+    if (options.signal.aborted) {
+      callController.abort(options.signal.reason);
+    } else {
+      options.signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
   }
 
-  if (!useStream) {
-    const payload = (await response.json()) as { response?: unknown };
-    return {
-      reachable: true,
-      rawText: typeof payload.response === "string" ? payload.response : "",
-    };
-  }
-
-  if (!response.body) {
-    return { reachable: false, rawText: "" };
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let accumulated = "";
+  let timedOut = false;
+  const fullCallTimer = setTimeout(() => {
+    timedOut = true;
+    callController.abort(new Error(`Ollama draft timed out after ${options.timeoutMs}ms`));
+  }, options.timeoutMs);
 
   try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+    const response = await fetchWithTimeout(
+      endpoint,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: callController.signal,
+        body: JSON.stringify({
+          model: options.model,
+          prompt: options.prompt,
+          format: "json",
+          stream: useStream,
+          options: {
+            temperature: 0.2,
+            num_ctx: 2048,
+            num_predict: 400,
+          },
+        }),
+      },
+      options.timeoutMs
+    );
 
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? "";
+    if (!response.ok) {
+      return { reachable: false, rawText: "" };
+    }
 
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
+    if (!useStream) {
+      const payload = (await response.json()) as { response?: unknown };
+      return {
+        reachable: true,
+        rawText: typeof payload.response === "string" ? payload.response : "",
+      };
+    }
+
+    if (!response.body) {
+      return { reachable: false, rawText: "" };
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let accumulated = "";
+
+    const abortReader = () => {
+      void reader.cancel().catch(() => {});
+    };
+    callController.signal.addEventListener("abort", abortReader, { once: true });
+
+    try {
+      while (true) {
+        if (callController.signal.aborted) break;
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          try {
+            const chunk = JSON.parse(trimmed) as { response?: unknown };
+            if (
+              typeof chunk.response === "string" &&
+              chunk.response.length > 0
+            ) {
+              accumulated += chunk.response;
+              options.onToken?.(chunk.response);
+            }
+          } catch {
+            // Ignore malformed partial chunk lines
+          }
+        }
+      }
+
+      if (callController.signal.aborted) {
+        if (timedOut) {
+          return { reachable: false, rawText: "" };
+        }
+        throw new Error("Draft generation aborted.");
+      }
+
+      const tail = buffer.trim();
+      if (tail) {
         try {
-          const chunk = JSON.parse(trimmed) as { response?: unknown };
+          const chunk = JSON.parse(tail) as { response?: unknown };
           if (typeof chunk.response === "string" && chunk.response.length > 0) {
             accumulated += chunk.response;
             options.onToken?.(chunk.response);
           }
         } catch {
-          // Ignore malformed partial chunk lines
+          // Ignore trailing noise
         }
       }
+    } finally {
+      callController.signal.removeEventListener("abort", abortReader);
+      reader.releaseLock();
     }
 
-    const tail = buffer.trim();
-    if (tail) {
-      try {
-        const chunk = JSON.parse(tail) as { response?: unknown };
-        if (typeof chunk.response === "string" && chunk.response.length > 0) {
-          accumulated += chunk.response;
-          options.onToken?.(chunk.response);
-        }
-      } catch {
-        // Ignore trailing noise
-      }
-    }
+    return { reachable: true, rawText: accumulated };
   } finally {
-    reader.releaseLock();
+    clearTimeout(fullCallTimer);
+    if (options.signal) {
+      options.signal.removeEventListener("abort", onExternalAbort);
+    }
   }
-
-  return { reachable: true, rawText: accumulated };
 }
 
 export async function generateDraft(
