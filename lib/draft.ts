@@ -1,5 +1,6 @@
+import { and, eq } from "drizzle-orm";
 import { db } from "../db/index.ts";
-import { drafts, type DraftStoredPayload } from "../db/schema.ts";
+import { drafts, outreach, type DraftStoredPayload } from "../db/schema.ts";
 import { checkDraft } from "./claim-guard.ts";
 import { OLLAMA_MODEL, OLLAMA_URL } from "./config.ts";
 import {
@@ -845,22 +846,68 @@ export async function generateDraft(
     fallbackReason,
   };
 
-  const inserted = db
-    .insert(drafts)
-    .values({
-      userId: context.user.id,
-      founderId: context.founder.id,
-      subject: chosenDraft.subject,
-      body,
-      evidence: storedPayload,
-      status: "draft",
-    })
-    .returning({ id: drafts.id })
-    .all()[0];
+  const inserted = db.transaction((tx) => {
+    const savedDraft = tx
+      .insert(drafts)
+      .values({
+        userId: context.user.id,
+        founderId: context.founder.id,
+        subject: chosenDraft.subject,
+        body,
+        evidence: storedPayload,
+        status: "draft",
+      })
+      .returning({ id: drafts.id })
+      .all()[0];
 
-  if (!inserted) {
-    throw new Error("Failed to save generated draft.");
-  }
+    if (!savedDraft) {
+      throw new Error("Failed to save generated draft.");
+    }
+
+    const nowIso = new Date().toISOString();
+    const existingOutreach = tx
+      .select({
+        id: outreach.id,
+        status: outreach.status,
+      })
+      .from(outreach)
+      .where(
+        and(
+          eq(outreach.userId, context.user.id),
+          eq(outreach.founderId, context.founder.id),
+          eq(outreach.isDemo, false)
+        )
+      )
+      .limit(1)
+      .all()[0];
+
+    if (!existingOutreach) {
+      tx.insert(outreach)
+        .values({
+          userId: context.user.id,
+          founderId: context.founder.id,
+          draftId: savedDraft.id,
+          status: "drafted",
+          isDemo: false,
+          updatedAt: nowIso,
+        })
+        .run();
+    } else {
+      tx.update(outreach)
+        .set({
+          draftId: savedDraft.id,
+          status:
+            existingOutreach.status === "drafted"
+              ? "drafted"
+              : existingOutreach.status,
+          updatedAt: nowIso,
+        })
+        .where(eq(outreach.id, existingOutreach.id))
+        .run();
+    }
+
+    return savedDraft;
+  });
 
   return {
     draftId: inserted.id,

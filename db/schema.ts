@@ -261,6 +261,12 @@ export const outreach = sqliteTable(
   "outreach",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    founderId: integer("founder_id")
+      .notNull()
+      .references(() => founders.id, { onDelete: "cascade" }),
     draftId: integer("draft_id")
       .notNull()
       .references(() => drafts.id, { onDelete: "cascade" }),
@@ -268,11 +274,17 @@ export const outreach = sqliteTable(
       .notNull()
       .default("drafted"),
     notes: text("notes"),
+    sentAt: text("sent_at"),
+    followupDueAt: text("followup_due_at"),
+    isDemo: integer("is_demo", { mode: "boolean" }).notNull().default(false),
     updatedAt: text("updated_at")
       .notNull()
       .default(sql`CURRENT_TIMESTAMP`),
   },
-  (table) => [index("outreach_status_idx").on(table.status)]
+  (table) => [
+    index("outreach_status_idx").on(table.status),
+    index("outreach_user_id_status_idx").on(table.userId, table.status),
+  ]
 );
 
 export const jobs = sqliteTable(

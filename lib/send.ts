@@ -13,6 +13,7 @@ import { checkDraft } from "./claim-guard.ts";
 import { TIMEOUTS } from "./config.ts";
 import type { ClaimFlag } from "./draft-types.ts";
 import { buildEvidence } from "./evidence.ts";
+import { computeFollowupDueAt } from "./tracker-utils.ts";
 
 export type SmtpMode = "smtp" | "dryrun";
 
@@ -267,24 +268,68 @@ export async function sendTestDraft(
       !guardResult.ok && input.sendAnyway ? "override=reviewed_flagged_lines" : null,
     ].filter(Boolean);
 
-    const insertedOutreach = tx
-      .insert(outreach)
-      .values({
-        draftId: savedDraftId,
-        status: "sent_test",
-        notes: noteParts.join("; "),
-        updatedAt: new Date().toISOString(),
+    const nowIso = new Date().toISOString();
+    const followupDueAt = computeFollowupDueAt(nowIso);
+    const defaultNote = noteParts.join("; ");
+
+    const existingOutreach = tx
+      .select({
+        id: outreach.id,
+        notes: outreach.notes,
       })
-      .returning({ id: outreach.id })
+      .from(outreach)
+      .where(
+        and(
+          eq(outreach.userId, input.userId),
+          eq(outreach.founderId, input.founderId),
+          eq(outreach.isDemo, false)
+        )
+      )
+      .limit(1)
       .all()[0];
 
-    if (!insertedOutreach) {
-      throw new SendError("Failed to record outreach row.", 500);
+    let savedOutreachId: number;
+    if (existingOutreach) {
+      tx.update(outreach)
+        .set({
+          draftId: savedDraftId,
+          status: "sent_test",
+          sentAt: nowIso,
+          followupDueAt,
+          notes: existingOutreach.notes?.trim()
+            ? existingOutreach.notes
+            : defaultNote,
+          updatedAt: nowIso,
+        })
+        .where(eq(outreach.id, existingOutreach.id))
+        .run();
+      savedOutreachId = existingOutreach.id;
+    } else {
+      const insertedOutreach = tx
+        .insert(outreach)
+        .values({
+          userId: input.userId,
+          founderId: input.founderId,
+          draftId: savedDraftId,
+          status: "sent_test",
+          sentAt: nowIso,
+          followupDueAt,
+          isDemo: false,
+          notes: defaultNote,
+          updatedAt: nowIso,
+        })
+        .returning({ id: outreach.id })
+        .all()[0];
+
+      if (!insertedOutreach) {
+        throw new SendError("Failed to record outreach row.", 500);
+      }
+      savedOutreachId = insertedOutreach.id;
     }
 
     return {
       draftId: savedDraftId,
-      outreachId: insertedOutreach.id,
+      outreachId: savedOutreachId,
     };
   });
 
