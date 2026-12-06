@@ -8,6 +8,13 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import type {
+  ClaimFlag,
+  DraftGenerationMethod,
+  DraftSentence,
+  DraftTone,
+  EvidenceRef,
+} from "../lib/draft-types.ts";
 
 export const FACT_TYPES = [
   "education",
@@ -70,6 +77,17 @@ export interface DraftEvidence {
   sentenceIndex: number;
   factId: number;
   claim?: string;
+}
+
+export interface DraftStoredPayload {
+  version: 2;
+  tone: DraftTone;
+  method: DraftGenerationMethod;
+  durationMs: number;
+  noDirectOverlap: boolean;
+  sentences: DraftSentence[];
+  evidenceUsed: EvidenceRef[];
+  flags: ClaimFlag[];
 }
 
 export interface EmailBreakdown {
@@ -230,7 +248,7 @@ export const drafts = sqliteTable(
     subject: text("subject").notNull(),
     body: text("body").notNull(),
     evidence: text("evidence", { mode: "json" })
-      .$type<DraftEvidence[]>()
+      .$type<DraftStoredPayload | DraftEvidence[]>()
       .notNull()
       .default(sql`'[]'`),
     status: text("status").notNull().default("draft"),
