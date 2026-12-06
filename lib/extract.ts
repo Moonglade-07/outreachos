@@ -1156,6 +1156,118 @@ function parseEducationLine(
   return { education, coursework: [] };
 }
 
+const PROJECT_BRACKET_MARKER =
+  /\[(?:github|gitlab|live|demo|code|link|app|web|apk|play\s*store|pypi|npm|video|docs|paper|website)[^\]]*\]/i;
+
+const PROJECT_MONTH_YEAR =
+  /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+20\d{2}\b/i;
+
+const LABEL_COLON_LINE =
+  /^(?:[•·◦▪▸*-]\s*)?[A-Za-z][A-Za-z0-9 &/+()-]{1,32}:\s+/;
+
+const PROJECT_ROLE_EXCLUSION =
+  /\b(?:intern(?:ship)?|trainee|training|vocational|fellow(?:ship)?|engineer|developer|analyst|consultant|manager|associate|officer)\b/i;
+
+function balanceParentheses(input: string): string {
+  let depth = 0;
+  let result = "";
+  const openIndices: number[] = [];
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === "(") {
+      openIndices.push(result.length);
+      depth++;
+      result += ch;
+    } else if (ch === ")") {
+      if (depth > 0) {
+        depth--;
+        openIndices.pop();
+        result += ch;
+      }
+    } else {
+      result += ch;
+    }
+  }
+
+  if (openIndices.length > 0) {
+    result = result.slice(0, openIndices[0]);
+  }
+
+  return collapseWhitespace(result).replace(/[,|;:\s—–-]+$/, "").trim();
+}
+
+export function cleanProjectTitle(raw: string): string {
+  let cleaned = stripLeadingDecorations(collapseWhitespace(raw));
+  cleaned = cleaned.replace(/\s*\[[^\]]*\]/g, "");
+  cleaned = cleaned.replace(
+    /\s*\((?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+)?20\d{2}(?:\s*[-–—to]+\s*(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s*)?(?:20\d{2}|present|current|ongoing))?\)/gi,
+    ""
+  );
+  cleaned = cleaned.replace(DATE_SPAN_OR_MONTH_TAIL, "");
+  cleaned = cleaned.replace(/\s*[|—–-]\s*$/, "").trim();
+  return balanceParentheses(cleaned);
+}
+
+export function extractProjectTitle(
+  content: string,
+  rawLine: string,
+  section: CvSection,
+  knownCompanies: string[]
+): string | null {
+  if (/^[•·◦▪▸*-]\s*/.test(rawLine)) {
+    return null;
+  }
+
+  const trimmed = stripLeadingDecorations(collapseWhitespace(content));
+  if (!trimmed || LABEL_COLON_LINE.test(trimmed)) {
+    return null;
+  }
+
+  if (/@|\+?\d{8,}/.test(trimmed) || isSectionHeader(trimmed)) {
+    return null;
+  }
+
+  if (/[.!?]$/.test(trimmed)) {
+    return null;
+  }
+
+  const hasTechParens = extractSkillsFromParentheses(trimmed).length > 0;
+  const hasBracketMarker = PROJECT_BRACKET_MARKER.test(trimmed);
+  const hasMonthYear = PROJECT_MONTH_YEAR.test(trimmed);
+  const hasDashSubtitle = /^.+\s+[—–]\s+.+$/.test(trimmed);
+
+  if (section === "experience") {
+    if (
+      parseExperienceCompany(trimmed, knownCompanies) !== null ||
+      PROJECT_ROLE_EXCLUSION.test(trimmed)
+    ) {
+      return null;
+    }
+    if (!hasTechParens && !hasBracketMarker && !hasDashSubtitle) {
+      return null;
+    }
+  } else if (section === "projects") {
+    if (!hasTechParens && !hasBracketMarker && !hasMonthYear && !hasDashSubtitle) {
+      return null;
+    }
+  } else {
+    return null;
+  }
+
+  const title = cleanProjectTitle(trimmed);
+  if (
+    !title ||
+    title.length < 3 ||
+    title.length > 100 ||
+    isFragmentValue("project", title)
+  ) {
+    return null;
+  }
+
+  return title;
+}
+
 export function extractFactsHeuristic(
   text: string,
   vocabulary: DbVocabulary
@@ -1265,26 +1377,20 @@ export function extractFactsHeuristic(
       }
     }
 
-    // 5. Projects extraction
-    if (activeSection === "projects") {
-      const stripped = stripLeadingDecorations(content);
-      const isBulletDescription =
-        /^[•·◦▪*-]/.test(line) &&
-        /^(?:built|developed|implemented|created|designed|reduced|improved|trained|deployed|integrated|achieved|used)\b/i.test(
-          stripped
-        );
-      if (!isBulletDescription) {
-        const projectTitle = stripped
-          .split(/\s*[—–|]\s*/)[0]
-          ?.replace(/\s*\([^)]*github[^)]*\)/i, "")
-          .trim();
-        if (projectTitle && projectTitle.length >= 3 && projectTitle.length <= 90) {
-          collected.push({
-            type: "project",
-            value: projectTitle,
-            source_snippet: line,
-          });
-        }
+    // 5. Projects extraction (from Projects section AND sub-project title lines in Experience)
+    if (activeSection === "projects" || activeSection === "experience") {
+      const projectTitle = extractProjectTitle(
+        content,
+        line,
+        activeSection,
+        vocabulary.companies
+      );
+      if (projectTitle) {
+        collected.push({
+          type: "project",
+          value: projectTitle,
+          source_snippet: line,
+        });
       }
     }
 

@@ -103,7 +103,11 @@ describe("extractFactsHeuristic", () => {
     assert.ok(facts.some((f) => f.type === "skill" && f.value === "SQLite"));
     assert.ok(facts.some((f) => f.type === "skill" && f.value === "Next.js"));
     assert.ok(
-      facts.some((f) => f.type === "project" && f.value === "IndicAgent")
+      facts.some(
+        (f) =>
+          f.type === "project" &&
+          f.value === "IndicAgent — Real-time developer tooling and agent workflows"
+      )
     );
     assert.ok(
       facts.some(
