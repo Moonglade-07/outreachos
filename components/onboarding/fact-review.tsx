@@ -13,6 +13,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { FactType } from "@/db/schema";
 import type { ExtractedFact } from "@/lib/extract";
 import { buildInterestSuggestions } from "@/lib/interests";
@@ -300,34 +301,37 @@ export function FactReview({
                           </Button>
                         </form>
                       ) : (
-                        <Badge
+                        <Tooltip
                           key={`${fact.type}-${fact.value}-${index}`}
-                          variant="secondary"
-                          title={`Source: "${fact.source_snippet}"`}
-                          onMouseEnter={() =>
-                            setHoveredSource(fact.source_snippet)
-                          }
-                          onMouseLeave={() => setHoveredSource(null)}
-                          className="group inline-flex items-center gap-1.5 py-1 pl-2.5 pr-1.5 text-xs font-normal"
+                          content={`Source: "${fact.source_snippet}"`}
                         >
-                          <button
-                            type="button"
-                            onClick={() => startEdit(index, fact.value)}
-                            className="inline-flex items-center gap-1 text-left hover:underline"
-                            aria-label={`Edit ${fact.value}`}
+                          <Badge
+                            variant="secondary"
+                            onMouseEnter={() =>
+                              setHoveredSource(fact.source_snippet)
+                            }
+                            onMouseLeave={() => setHoveredSource(null)}
+                            className="group inline-flex items-center gap-1.5 py-1 pl-2.5 pr-1.5 text-xs font-normal"
                           >
-                            <span>{fact.value}</span>
-                            <Pencil className="h-3 w-3 opacity-50 group-hover:opacity-100" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRemove(index)}
-                            className="rounded-sm p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
-                            aria-label={`Remove ${fact.value}`}
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </Badge>
+                            <button
+                              type="button"
+                              onClick={() => startEdit(index, fact.value)}
+                              className="inline-flex items-center gap-1 text-left hover:underline"
+                              aria-label={`Edit ${fact.value}`}
+                            >
+                              <span>{fact.value}</span>
+                              <Pencil className="h-3 w-3 opacity-50 group-hover:opacity-100" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemove(index)}
+                              className="rounded-sm p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                              aria-label={`Remove ${fact.value}`}
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </Badge>
+                        </Tooltip>
                       )
                     )}
                   </div>
