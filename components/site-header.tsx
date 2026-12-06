@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
+import { FlowStepper } from "@/components/flow-stepper";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { cn } from "@/lib/utils";
 
@@ -82,6 +83,7 @@ export function SiteHeader() {
           <ThemeToggle />
         </div>
       </div>
+      <FlowStepper />
     </header>
   );
 }
