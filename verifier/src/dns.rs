@@ -158,6 +158,7 @@ impl DnsResolver {
         }
     }
 
+    #[cfg(test)]
     pub fn with_backend_and_timeout(backend: Arc<dyn DnsBackend>, timeout: Duration) -> Self {
         Self {
             backend,

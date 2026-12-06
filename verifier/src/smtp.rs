@@ -412,10 +412,8 @@ fn classify_handshake_code(code: u16) -> SmtpStatus {
 pub fn classify_rcpt_code(code: u16) -> SmtpStatus {
     if (250..260).contains(&code) {
         SmtpStatus::Accepted
-    } else if (550..560).contains(&code) || (500..600).contains(&code) {
+    } else if (500..600).contains(&code) {
         SmtpStatus::Rejected
-    } else if (400..500).contains(&code) {
-        SmtpStatus::Unknown
     } else {
         SmtpStatus::Unknown
     }
