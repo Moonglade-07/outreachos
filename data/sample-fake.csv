@@ -1,0 +1,4 @@
+name,website,domain,sector,stage,city,team_size,why_good,source_url
+FakePay Demo,https://www.FakePayDemo.example/careers,HTTPS://WWW.FakePayDemo.example/about,Fintech,Seed,Bengaluru,35,Clearly fake startup row for domain normalisation tests only,https://fakepaydemo.example/source
+MockCloud Labs,http://mockcloud.invalid/team,www.MockCloud.INVALID,Developer Tools,Series A,Pune,60,Clearly fake startup row for CSV parser tests only,https://mockcloud.invalid/source
+TestAI Works,https://testai.example,testai.example:8080/jobs?ref=test,AI Infra,Pre-Seed,Hyderabad,18,Clearly fake startup row for test fixtures only,https://testai.example/source
