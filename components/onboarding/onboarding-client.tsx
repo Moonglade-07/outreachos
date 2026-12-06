@@ -76,6 +76,11 @@ export function OnboardingClient({
   >(null);
   const [formValues, setFormValues] =
     React.useState<FormValues>(INITIAL_FORM_VALUES);
+  const [demoProfileLoaded, setDemoProfileLoaded] = React.useState(false);
+  const [loadingDemoActivity, setLoadingDemoActivity] = React.useState(false);
+  const [demoActivityCount, setDemoActivityCount] = React.useState<number | null>(
+    null
+  );
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   React.useEffect(() => {
@@ -247,6 +252,8 @@ export function OnboardingClient({
       setFacts(loaded);
       setExtractionMethod(null);
       setExtractionDurationMs(null);
+      setDemoProfileLoaded(true);
+      setDemoActivityCount(null);
       setStatusMessage(
         `Loaded demo IIT Bombay student profile with ${loaded.length} verified facts.`
       );
@@ -254,6 +261,32 @@ export function OnboardingClient({
       setErrorMessage("Could not load demo profile. Please try again.");
     } finally {
       setIsProcessing(false);
+    }
+  }
+
+  async function handleLoadDemoActivity() {
+    setErrorMessage(null);
+    setLoadingDemoActivity(true);
+
+    try {
+      const response = await fetch("/api/outreach/demo", { method: "POST" });
+      const data = (await response.json().catch(() => null)) as {
+        insertedCount?: number;
+        items?: unknown[];
+        error?: string;
+      } | null;
+
+      if (!response.ok) {
+        setErrorMessage(data?.error ?? "Failed to load demo activity.");
+        return;
+      }
+
+      const count = data?.insertedCount ?? data?.items?.length ?? 6;
+      setDemoActivityCount(count);
+    } catch {
+      setErrorMessage("Could not load demo activity. Please try again.");
+    } finally {
+      setLoadingDemoActivity(false);
     }
   }
 
@@ -513,9 +546,38 @@ export function OnboardingClient({
           )}
 
           {statusMessage && !isProcessing && (
-            <div className="mt-6 flex items-center gap-2 rounded-lg border bg-accent/40 p-3 text-sm text-foreground">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />
-              <span>{statusMessage}</span>
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-accent/40 p-3 text-sm text-foreground">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />
+                <span>
+                  {statusMessage}
+                  {demoActivityCount !== null
+                    ? ` (${demoActivityCount} sample outreach entries loaded)`
+                    : ""}
+                </span>
+              </div>
+
+              {demoProfileLoaded && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {demoActivityCount === null ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={loadingDemoActivity}
+                      onClick={() => void handleLoadDemoActivity()}
+                    >
+                      {loadingDemoActivity
+                        ? "Loading demo activity..."
+                        : "Load demo activity"}
+                    </Button>
+                  ) : (
+                    <Button size="sm" variant="secondary" asChild>
+                      <Link href="/tracker">Open tracker</Link>
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </CardContent>

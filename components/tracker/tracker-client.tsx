@@ -302,6 +302,7 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
   const [noteDraft, setNoteDraft] = React.useState("");
   const [savingNote, setSavingNote] = React.useState<"idle" | "saving" | "saved" | "error">("idle");
   const [actionError, setActionError] = React.useState<string | null>(null);
+  const [loadingDemo, setLoadingDemo] = React.useState(false);
 
   const noteTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSavedNoteRef = React.useRef<{ id: number; text: string } | null>(
@@ -381,6 +382,35 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
     });
     return list;
   }, [items, sortField, sortAsc]);
+
+  async function handleLoadDemoActivity() {
+    setActionError(null);
+    setLoadingDemo(true);
+    try {
+      const res = await fetch("/api/outreach/demo", { method: "POST" });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        throw new Error(err?.error || "Could not load demo activity.");
+      }
+      const nextPayload = (await res.json()) as TrackerBoardPayload;
+      await mutate(
+        {
+          hasSession: nextPayload.hasSession,
+          items: nextPayload.items,
+          stats: nextPayload.stats,
+        },
+        { revalidate: false }
+      );
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Could not load demo activity."
+      );
+    } finally {
+      setLoadingDemo(false);
+    }
+  }
 
   async function patchOutreachOptimistic(
     id: number,
@@ -662,6 +692,15 @@ export function TrackerClient({ initialData }: TrackerClientProps) {
             <div className="flex flex-wrap justify-center gap-2">
               <Button size="sm" asChild>
                 <Link href="/people">Browse ranked founders</Link>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={loadingDemo}
+                onClick={() => void handleLoadDemoActivity()}
+              >
+                {loadingDemo ? "Loading demo activity..." : "Load demo activity"}
               </Button>
             </div>
           </CardContent>
