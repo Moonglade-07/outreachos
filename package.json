@@ -10,7 +10,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node db/migrate.ts",
     "db:seed": "node scripts/seed.ts",
-    "data:validate": "node scripts/validate-data.ts"
+    "data:validate": "node scripts/validate-data.ts",
+    "emails:enrich": "node scripts/enrich-emails.ts"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.5.1",
