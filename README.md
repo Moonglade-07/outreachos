@@ -2,7 +2,9 @@
 
 Evidence-linked internship outreach workbench for students targeting Indian startups: extract verified facts from a CV, rank founders by explainable overlap, draft claims checked against stored sources, and manage follow-ups safely in test mode.
 
-**Live demo:** `LIVE_URL_HERE`
+**Live demo:** https://outreachos-ge64.onrender.com
+
+The first load can take up to a minute because the free host sleeps when idle.
 
 ## Try it in 60 seconds
 
@@ -38,6 +40,8 @@ flowchart LR
 ## Local setup
 
 Requires **Node 22.6+** (`.ts` scripts rely on Node's built-in TypeScript type stripping), npm, and optionally Rust + Ollama for local email probing and local LLM generation.
+
+Node 22 LTS is recommended.
 
 > **Note:** `better-sqlite3` ships prebuilt native binaries (`prebuilds/*.node`), but npm 11+ can still invoke `node-gyp` on `npm install` when Python/C++ build tools are missing. Use `npm install --ignore-scripts` in that case (`npm install` without flags works when Python 3 + C++ build tools are present). On Windows, building the optional Rust `verifier` from a clean clone requires either the MSVC toolchain (`x86_64-pc-windows-msvc`) or MinGW (`gcc`/`dlltool.exe`) on `PATH`.
 
