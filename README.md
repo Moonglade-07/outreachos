@@ -39,10 +39,12 @@ flowchart LR
 
 Requires **Node 22.6+** (`.ts` scripts rely on Node's built-in TypeScript type stripping), npm, and optionally Rust + Ollama for local email probing and local LLM generation.
 
+> **Note:** `better-sqlite3` ships prebuilt native binaries (`prebuilds/*.node`), but npm 11+ can still invoke `node-gyp` on `npm install` when Python/C++ build tools are missing. Use `npm install --ignore-scripts` in that case (`npm install` without flags works when Python 3 + C++ build tools are present). On Windows, building the optional Rust `verifier` from a clean clone requires either the MSVC toolchain (`x86_64-pc-windows-msvc`) or MinGW (`gcc`/`dlltool.exe`) on `PATH`.
+
 ### Windows PowerShell
 
 ```powershell
-npm install
+npm install --ignore-scripts
 Copy-Item .env.example .env
 npm run db:migrate
 npm run db:seed
@@ -56,7 +58,7 @@ npm run dev
 ### macOS / Linux
 
 ```sh
-npm install
+npm install --ignore-scripts
 cp .env.example .env
 npm run db:migrate
 npm run db:seed
